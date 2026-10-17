@@ -346,6 +346,110 @@ private struct ShutterPressStyle: ButtonStyle {
     }
 }
 
+// Reads the model itself so subject updates redraw only this overlay.
+private struct FramingOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: CameraModel
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let guide = model.guide {
+                GuideMarks(subject: guide.subject.scaled(to: geometry.size),
+                           target: guide.target.scaled(to: geometry.size),
+                           label: model.plan?.subject,
+                           isAligned: model.isAligned)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: model.guide)
+        .accessibilityHidden(true)
+    }
+}
+
+// Reads the model itself so the 30 Hz level updates redraw only the level line.
+private struct LevelOverlay: View {
+    let model: CameraModel
+
+    var body: some View {
+        if let tilt = model.tilt {
+            LevelIndicator(tilt: tilt, isLevel: model.isLevel)
+                .shadow(color: .black.opacity(0.4), radius: 2)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// Corner marks where the subject should sit, and the subject's outline until it's there. When the
+// vision model chose the subject, its name sits above the outline.
+private struct GuideMarks: View {
+    let subject: CGRect
+    let target: CGRect
+    let label: String?
+    let isAligned: Bool
+
+    var body: some View {
+        ZStack {
+            if !isAligned {
+                if let label {
+                    Text(label)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize()
+                        .position(x: subject.midX, y: max(subject.minY - 12, 10))
+                }
+                DoodleRect(seed: 4)
+                    .stroke(.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .frame(width: subject.width, height: subject.height)
+                    .position(x: subject.midX, y: subject.midY)
+            }
+            DoodleCorners(length: min(22, target.width / 4, target.height / 4), seed: 6)
+                .stroke(isAligned ? Color.green : .white,
+                        style: StrokeStyle(lineWidth: isAligned ? 3 : 2.5, lineCap: .round, lineJoin: .round))
+                .frame(width: target.width, height: target.height)
+                .position(x: target.midX, y: target.midY)
+        }
+        .shadow(color: .black.opacity(0.5), radius: 2)
+    }
+}
+
+// Like the system camera's level: the orange line follows the horizon and turns green when level.
+private struct LevelIndicator: View {
+    let tilt: Double
+    let isLevel: Bool
+
+    var body: some View {
+        if isLevel {
+            Capsule().fill(.green).frame(width: 120, height: 2.5)
+        } else {
+            ZStack {
+                HStack(spacing: 48) {
+                    Capsule().frame(width: 36, height: 2)
+                    Capsule().frame(width: 36, height: 2)
+                }
+                .foregroundStyle(.white.opacity(0.6))
+                Capsule().fill(.orange).frame(width: 72, height: 2.5)
+                    .rotationEffect(.radians(-tilt))
+            }
+        }
+    }
+}
+
+private struct CompositionGrid: View {
+    var body: some View {
+        GeometryReader { geometry in
+            Path { path in
+                for fraction in [CGFloat(1.0 / 3), CGFloat(2.0 / 3)] {
+                    path.move(to: CGPoint(x: geometry.size.width * fraction, y: 0))
+                    path.addLine(to: CGPoint(x: geometry.size.width * fraction, y: geometry.size.height))
+                    path.move(to: CGPoint(x: 0, y: geometry.size.height * fraction))
+                    path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height * fraction))
+                }
+            }
+            .stroke(.white.opacity(0.35), lineWidth: 0.5)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private struct CameraPlaceholder: View {
     var body: some View {
         VStack(spacing: 12) {
