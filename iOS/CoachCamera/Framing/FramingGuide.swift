@@ -38,6 +38,31 @@ struct FramingGuide: Equatable {
     }
 }
 
+// The one next move, fixing one part at a time: where the subject sits, then its size, then the phone's tilt.
+enum FramingHint: Equatable {
+    case turn(angle: Double) // Point the phone this way: radians on screen, clockwise from right.
+    case closer
+    case back
+    case straighten(clockwise: Bool)
+    case linedUp
+
+    // aspect is the visible frame's width over its height, so the arrow matches the screen's proportions.
+    init(guide: FramingGuide, isCentered: Bool, isSized: Bool, tilt: Double?, isLevel: Bool, aspect: CGFloat) {
+        if !isCentered {
+            // Pointing toward the subject moves it the other way on screen, onto the target.
+            self = .turn(angle: Double(atan2(guide.subject.midY - guide.target.midY,
+                                             (guide.subject.midX - guide.target.midX) * aspect)))
+        } else if !isSized {
+            self = guide.isTooSmall ? .closer : .back
+        } else if let tilt, !isLevel {
+            // Positive tilt means the phone is turned clockwise.
+            self = .straighten(clockwise: tilt < 0)
+        } else {
+            self = .linedUp
+        }
+    }
+}
+
 extension CGRect {
     func scaled(to size: CGSize) -> CGRect {
         CGRect(x: minX * size.width, y: minY * size.height, width: width * size.width, height: height * size.height)
