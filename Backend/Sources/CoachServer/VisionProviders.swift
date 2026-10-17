@@ -86,3 +86,136 @@ struct DeepSeekCoachingProvider: CoachingProvider {
         return content
     }
 }
+
+struct GeminiCoachingProvider: CoachingProvider {
+    let name = "gemini"
+    var apiKey: String
+    var model: String = "gemini-3.5-flash-lite"
+    var http: VisionHTTP = .live
+
+    private static let tipsSchema = GeminiRequest.GenerationConfig.Schema(
+        type: "OBJECT",
+        properties: [
+            "tips": .init(
+                type: "ARRAY",
+                items: .init(
+                    type: "OBJECT",
+                    properties: [
+                        "category": .init(type: "STRING"),
+                        "instruction": .init(type: "STRING")
+                    ],
+                    required: ["category", "instruction"]
+                )
+            )
+        ],
+        required: ["tips"]
+    )
+
+    func coach(jpeg: Data) async throws -> CoachingResponse {
+        let text = try await complete(system: CoachingPrompt.system, user: CoachingPrompt.user, jpeg: jpeg,
+                                      temperature: 0.4, maxTokens: 400, schema: Self.tipsSchema)
+        return CoachingResponse(tips: try parseCoachingTips(from: text), isMock: false)
+    }
+
+    // Boxes come back in Gemini's native [ymin, xmin, ymax, xmax] form, so a JSON response is enough here.
+    // Framing needs the layout, not fine detail, so the image is read at low resolution (about 280 tokens),
+    // which answers faster while the phone waits.
+    func frame(jpeg: Data) async throws -> FramingPlan {
+        try parseFramingPlan(from: await complete(system: FramingPrompt.system, user: FramingPrompt.user, jpeg: jpeg,
+                                                  temperature: 0.2, maxTokens: 400, schema: nil,
+                                                  mediaResolution: "MEDIA_RESOLUTION_LOW"))
+    }
+
+    private func complete(system: String, user: String, jpeg: Data, temperature: Double, maxTokens: Int,
+                          schema: GeminiRequest.GenerationConfig.Schema?, mediaResolution: String? = nil) async throws -> String {
+        struct Reply: Decodable {
+            struct Candidate: Decodable {
+                struct Content: Decodable {
+                    struct Part: Decodable { let text: String? }
+                    let parts: [Part]?
+                }
+                let content: Content?
+            }
+            let candidates: [Candidate]?
+        }
+
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
+        let body = GeminiRequest(
+            systemInstruction: .init(parts: [.init(text: system)]),
+            contents: [
+                .init(parts: [
+                    .init(inline_data: .init(mime_type: "image/jpeg", data: jpeg.base64EncodedString())),
+                    .init(text: user)
+                ])
+            ],
+            generationConfig: .init(
+                temperature: temperature,
+                maxOutputTokens: maxTokens,
+                responseMimeType: "application/json",
+                responseSchema: schema,
+                mediaResolution: mediaResolution
+            )
+        )
+        let request = try jsonRequest(url: url, headers: ["x-goog-api-key": apiKey], body: body)
+        let (data, response) = try await http.data(for: request)
+        try requireSuccess(response.statusCode)
+        guard let text = try JSONDecoder().decode(Reply.self, from: data)
+            .candidates?.first?.content?.parts?
+            .compactMap(\.text).first,
+              !text.isEmpty else {
+            throw CoachingProviderError.invalidOutput
+        }
+        return text
+    }
+}
+
+struct GeminiRequest: Encodable {
+    struct SystemInstruction: Encodable {
+        struct Part: Encodable { let text: String }
+        let parts: [Part]
+    }
+    struct Content: Encodable {
+        struct Part: Encodable {
+            struct InlineData: Encodable {
+                let mime_type: String
+                let data: String
+            }
+            var text: String? = nil
+            var inline_data: InlineData? = nil
+
+            enum CodingKeys: String, CodingKey { case text, inline_data }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encodeIfPresent(text, forKey: .text)
+                try container.encodeIfPresent(inline_data, forKey: .inline_data)
+            }
+        }
+        let parts: [Part]
+    }
+    struct GenerationConfig: Encodable {
+        struct Schema: Encodable {
+            struct Property: Encodable {
+                struct Items: Encodable {
+                    struct TipProperty: Encodable { let type: String }
+                    let type: String
+                    let properties: [String: TipProperty]
+                    let required: [String]
+                }
+                let type: String
+                var items: Items?
+            }
+            let type: String
+            let properties: [String: Property]
+            let required: [String]
+        }
+        let temperature: Double
+        let maxOutputTokens: Int
+        let responseMimeType: String
+        let responseSchema: Schema?
+        var mediaResolution: String? = nil
+    }
+    let systemInstruction: SystemInstruction
+    let contents: [Content]
+    let generationConfig: GenerationConfig
+}
