@@ -219,3 +219,44 @@ struct GeminiRequest: Encodable {
     let contents: [Content]
     let generationConfig: GenerationConfig
 }
+
+struct ConfigurationError: Error, CustomStringConvertible {
+    let description: String
+}
+
+func makeCoachingProvider(
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    http: VisionHTTP = .live
+) throws -> any CoachingProvider {
+    let selected = (environment["COACH_PROVIDER"] ?? "mock")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    switch selected {
+    case "", "mock":
+        return MockCoachingProvider()
+    case "deepseek":
+        guard let key = environment["DEEPSEEK_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            throw ConfigurationError(description: "DEEPSEEK_API_KEY is required when COACH_PROVIDER=deepseek.")
+        }
+        let model = environment["DEEPSEEK_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return DeepSeekCoachingProvider(
+            apiKey: key,
+            model: (model?.isEmpty == false ? model! : "deepseek-flash"),
+            http: http
+        )
+    case "gemini":
+        guard let key = environment["GEMINI_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            throw ConfigurationError(description: "GEMINI_API_KEY is required when COACH_PROVIDER=gemini.")
+        }
+        let model = environment["GEMINI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return GeminiCoachingProvider(
+            apiKey: key,
+            model: (model?.isEmpty == false ? model! : "gemini-3.5-flash-lite"),
+            http: http
+        )
+    default:
+        throw ConfigurationError(description: "Unknown COACH_PROVIDER '\(selected)'. Use mock, deepseek, or gemini.")
+    }
+}
