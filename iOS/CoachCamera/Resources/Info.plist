@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSCameraUsageDescription</key><string>Use your camera to take photos and request framing advice.</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Save the photos you take to your photo library.</string>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>NSLocalNetworkUsageDescription</key><string>With AI framing on, Pixlo reaches its framing server on your local network.</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSExceptionDomains</key><dict><key>localhost</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/><key>NSIncludesSubdomains</key><false/></dict></dict></dict>
+<key>UILaunchScreen</key><dict/>
+<key>CoachAPIBaseURL</key><string>$(COACH_API_BASE_URL)</string>
+</dict></plist>
