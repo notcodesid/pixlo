@@ -18,6 +18,9 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     private let frames = AVCaptureVideoDataOutput()
     private let tracker = SubjectTracker()
     private var input: AVCaptureDeviceInput?
+    // Device zoom factor per displayed 1×, and the displayed level in use.
+    private var zoomScale = 1.0
+    private var zoomLevel = 1.0
     private var configured = false
     private var pending: CheckedContinuation<Data, Error>?
 
@@ -87,6 +90,10 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         input = next
         if let connection = frames.connection(with: .video) { orient(connection) }
         session.commitConfiguration()
+        // Zoom factor 1 is the widest lens. When that's the ultra wide, the system camera calls the next lens 1×.
+        zoomScale = device.constituentDevices.first?.deviceType == .builtInUltraWideCamera
+            ? device.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 1 : 1
+        setZoom(1, animated: false)
     }
 
     // Upright, and mirrored for the front camera so frames and photos match its mirrored preview,
@@ -96,6 +103,51 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = input?.device.position == .front
+        }
+    }
+
+    private func setZoom(_ level: Double, animated: Bool) {
+        guard let device = input?.device, (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        let factor = min(max(level * zoomScale, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+        if animated { device.ramp(toVideoZoomFactor: factor, withRate: 8) } else { device.videoZoomFactor = factor }
+        zoomLevel = level
+    }
+
+    // The back camera offers the system camera's levels its lenses and digital zoom can reach.
+    private var lensInfo: CameraLens {
+        guard let device = input?.device else { return CameraLens() }
+        let range = device.minAvailableVideoZoomFactor...device.maxAvailableVideoZoomFactor
+        let zooms = device.position == .back ? [0.5, 1, 2, 5].filter { range.contains($0 * zoomScale) } : []
+        let other: AVCaptureDevice.Position = device.position == .back ? .front : .back
+        return CameraLens(isFront: device.position == .front, zooms: zooms, zoom: zoomLevel,
+                          canFlip: Self.device(at: other) != nil)
+    }
+
+    func lens() async -> CameraLens {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.lensInfo) }
+        }
+    }
+
+    func zoom(to level: Double) async -> CameraLens {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.setZoom(level, animated: true)
+                continuation.resume(returning: self.lensInfo)
+            }
+        }
+    }
+
+    // Switches between the back and front cameras.
+    func flip() async throws -> CameraLens {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    try self.use(self.input?.device.position == .front ? .back : .front)
+                    continuation.resume(returning: self.lensInfo)
+                } catch { continuation.resume(throwing: error) }
+            }
         }
     }
 
