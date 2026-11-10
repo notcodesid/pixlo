@@ -12,3 +12,21 @@ build:
                     - xcodebuild -project iOS/CoachCamera.xcodeproj -scheme CoachCamera -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
                 output_path: build/Build/Products/Debug-iphonesimulator/*.app
                 image: ios-macos-26-xcode-26.5
+        release:
+            ios:
+                app_id: "8a44fc39-1b58-47d8-9703-969ccae56f5e"
+                build_commands:
+                    - ios-signing:
+                          certificate: IOS_DIST_CERT
+                          certificate_password: IOS_DIST_CERT_PASSWORD
+                          api_key: ASC_API_KEY
+                          key_id: XU9QYAR33N
+                          issuer_id: 0266a45d-8d3a-433c-9dfe-1264d426e91e
+                    - bash -c 'xcodebuild archive -project iOS/CoachCamera.xcodeproj -scheme CoachCamera -configuration Release -destination generic/platform=iOS -archivePath build/Pixlo.xcarchive $REVYL_XCODEBUILD_SIGNING_ARGS'
+                    - bash -c 'xcodebuild -exportArchive -archivePath build/Pixlo.xcarchive -exportOptionsPlist "$REVYL_EXPORT_OPTIONS" -exportPath build $REVYL_XCODEBUILD_SIGNING_ARGS'
+                    - app-store-connect-deploy:
+                          api_key: ASC_API_KEY
+                          key_id: XU9QYAR33N
+                          issuer_id: 0266a45d-8d3a-433c-9dfe-1264d426e91e
+                output_path: build/CoachCamera.ipa
+                image: ios-macos-26-xcode-26.5
