@@ -18,6 +18,8 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     private let frames = AVCaptureVideoDataOutput()
     private let tracker = SubjectTracker()
     private var input: AVCaptureDeviceInput?
+    // Tells which way up the phone is held, so a photo taken sideways comes out the right way up.
+    private var rotation: AVCaptureDevice.RotationCoordinator?
     // Device zoom factor per displayed 1×, and the displayed level in use.
     private var zoomScale = 1.0
     private var zoomLevel = 1.0
@@ -60,11 +62,20 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         output.maxPhotoQualityPrioritization = .quality
         // Upright preview frames for the framing guide. Photos still work if this output can't be added.
         frames.alwaysDiscardsLateVideoFrames = true
+        // Brightness and color in separate planes, which is how the scene is read.
+        let format = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        if frames.availableVideoPixelFormatTypes.contains(format) {
+            frames.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format]
+        }
         frames.setSampleBufferDelegate(tracker, queue: tracker.queue)
         if session.canAddOutput(frames) { session.addOutput(frames) }
         session.commitConfiguration()
         try use(.back)
         configured = true
+        // After a tap to focus, a changed scene hands focus back to the camera, centered.
+        NotificationCenter.default.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.setFocus(CGPoint(x: 0.5, y: 0.5), locked: false) }
+        }
     }
 
     // The back camera is the virtual device spanning its lenses when there is one, so zooming switches
@@ -90,6 +101,7 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         }
         session.addInput(next)
         input = next
+        rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         if let connection = frames.connection(with: .video) { orient(connection) }
         session.commitConfiguration()
         useFullResolution(of: device)
@@ -99,14 +111,64 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         setZoom(1, animated: false)
     }
 
-    // Photos come out at the system camera's default size: the largest this camera offers up to 24
-    // megapixels, which is 12 where 24 isn't offered. The camera's format is settled once the session
-    // has committed the new input, so this runs after that.
+    // Lets photos be as large as this camera offers: 48 megapixels on phones with a 48 MP sensor, like
+    // the system camera's highest resolution setting. Each photo then asks for the size the light
+    // allows. The camera's format is settled once the session has committed the new input, so this
+    // runs after that.
     private func useFullResolution(of device: AVCaptureDevice) {
         func pixels(_ size: CMVideoDimensions) -> Int { Int(size.width) * Int(size.height) }
-        let sizes = device.activeFormat.supportedMaxPhotoDimensions.sorted { pixels($0) < pixels($1) }
-        guard let size = sizes.last(where: { pixels($0) <= 25_000_000 }) ?? sizes.first else { return }
+        guard let size = device.activeFormat.supportedMaxPhotoDimensions.max(by: { pixels($0) < pixels($1) }) else { return }
         output.maxPhotoDimensions = size
+    }
+
+    // The size to ask for, by how much light there is. A 48 MP sensor reaches that size by reading
+    // every pixel on its own, and in dim light each one catches too little: the photo comes out darker
+    // and noisier than one where pixels are combined in fours, and the phone's low-light processing
+    // works on the combined ones. The phone doesn't step down by itself when 48 MP is asked for, so
+    // this does what the system camera does: full size in good light, up to 24 MP indoors, and 12 MP
+    // when it's dim. The light is read from the exposure the camera has settled on, as a light value at
+    // ISO 100: about 13 in daylight, 7 in a lit room, 4 in a dim one. The two thresholds are estimates.
+    private func photoSize() -> CMVideoDimensions {
+        let largest = output.maxPhotoDimensions
+        guard let device = input?.device else { return largest }
+        let seconds = device.exposureDuration.seconds, iso = Double(device.iso), aperture = Double(device.lensAperture)
+        guard seconds > 0, iso > 0, aperture > 0 else { return largest }
+        let light = log2(aperture * aperture / seconds) - log2(iso / 100)
+        guard light < 8 else { return largest }
+        func pixels(_ size: CMVideoDimensions) -> Int { Int(size.width) * Int(size.height) }
+        let sizes = device.activeFormat.supportedMaxPhotoDimensions.filter { pixels($0) <= pixels(largest) }.sorted { pixels($0) < pixels($1) }
+        let limit = light >= 5 ? 25_000_000 : 13_000_000
+        return sizes.last { pixels($0) <= limit } ?? sizes.first ?? largest
+    }
+
+    // Focuses and exposes on a tapped point, given as a share of the upright frame from its top-left
+    // corner. Like the system camera, the camera goes back to focusing on its own once the scene changes.
+    func focus(at point: CGPoint) {
+        queue.async { self.setFocus(self.devicePoint(point), locked: true) }
+    }
+
+    private func setFocus(_ point: CGPoint, locked: Bool) {
+        guard let device = input?.device, (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        let focus: AVCaptureDevice.FocusMode = locked ? .autoFocus : .continuousAutoFocus
+        if device.isFocusPointOfInterestSupported, device.isFocusModeSupported(focus) {
+            device.focusPointOfInterest = point
+            device.focusMode = focus
+        }
+        if device.isExposurePointOfInterestSupported, device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposurePointOfInterest = point
+            device.exposureMode = .continuousAutoExposure
+        }
+        device.isSubjectAreaChangeMonitoringEnabled = locked
+    }
+
+    // The camera's own coordinates are the sensor's, which lies sideways in a portrait phone. The frame
+    // output is upright and mirrored like the preview, so it knows the way back; without it, this is
+    // the back camera's portrait mapping.
+    private func devicePoint(_ point: CGPoint) -> CGPoint {
+        guard frames.connection(with: .video) != nil else { return CGPoint(x: point.y, y: 1 - point.x) }
+        let spot = frames.metadataOutputRectConverted(fromOutputRect: CGRect(x: point.x - 0.005, y: point.y - 0.005, width: 0.01, height: 0.01))
+        return CGPoint(x: min(max(spot.midX, 0), 1), y: min(max(spot.midY, 0), 1))
     }
 
     // Upright, and mirrored for the front camera so frames and photos match its mirrored preview,
@@ -164,9 +226,8 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         }
     }
 
-    func subjects(visibleWidth: CGFloat) -> AsyncStream<Sighting> { tracker.subjects(visibleWidth: visibleWidth) }
-    func follow(_ box: CGRect?) { tracker.follow(box) }
-    func snapshot() async -> Data? { await tracker.snapshot() }
+    func subjects() -> AsyncStream<Sighting> { tracker.subjects() }
+    func level(_ tilt: Double?) { tracker.level(tilt) }
 
     func stop() {
         queue.async { if self.session.isRunning { self.session.stopRunning() } }
@@ -178,12 +239,19 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
                 guard self.session.isRunning else { continuation.resume(throwing: CameraError.unavailable); return }
                 guard self.pending == nil else { continuation.resume(throwing: CameraError.busy); return }
                 self.pending = continuation
-                if let connection = self.output.connection(with: .video) { self.orient(connection) }
-                // Like the system camera's defaults: HEIF where the phone can encode it, at full size, with
-                // quality put ahead of speed. The photo is saved as delivered, HDR gain map and metadata included.
+                if let connection = self.output.connection(with: .video) {
+                    self.orient(connection)
+                    // The screen stays upright, but the photo follows how the phone is held, like the system camera's.
+                    if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, connection.isVideoRotationAngleSupported(angle) {
+                        connection.videoRotationAngle = angle
+                    }
+                }
+                // Like the system camera's defaults: HEIF where the phone can encode it, as large as the
+                // light allows, with quality put ahead of speed. The photo is saved as delivered, HDR gain
+                // map and metadata included.
                 let settings = self.output.availablePhotoCodecTypes.contains(.hevc)
                     ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc]) : AVCapturePhotoSettings()
-                settings.maxPhotoDimensions = self.output.maxPhotoDimensions
+                settings.maxPhotoDimensions = self.photoSize()
                 settings.photoQualityPrioritization = self.output.maxPhotoQualityPrioritization
                 self.output.capturePhoto(with: settings, delegate: self)
             }

@@ -1,11 +1,173 @@
 import CoreGraphics
 import Foundation
 
-// Where the main subject should sit: inside the vision model's suggested area when there is one,
-// otherwise centered and filling most of the frame without touching its edges.
+// What the camera sees as the subject. Boxes are normalized to the frame the way the photo will be
+// seen, upright however the phone is held, with a top-left origin. A person comes with their face,
+// and the way they face in the photo once they turn clearly to one side.
+struct Subject: Sendable, Equatable {
+    enum Facing: Sendable { case left, right }
+    var box: CGRect
+    var face: CGRect?
+    var facing: Facing?
+    // How many people the box holds: none for an object, and more than one for a group, whose face is
+    // the box around all their faces.
+    var people = 0
+}
+
+// What the frame holds besides a subject, as shares of the frame from its top-left corner, the way the
+// photo will be seen.
+struct SceneLayout: Sendable, Equatable {
+    var horizon: CGFloat? // The height of the horizon, or of another line that crosses the whole frame under open sky.
+    var meetingPoint: CGPoint? // Where leading lines, like rails or the two sides of a pier, run together.
+    var axis: CGFloat? // The upright line a symmetrical frame mirrors about.
+}
+
+// One look at the frame: the subject, if there is one, and the scene around it. turns is how the phone
+// is held, in quarter turns clockwise from upright: 1 with its top to the right, 3 with its top to the
+// left. Everything in a look is given in the frame as the photo will be seen in that hold.
+struct Sighting: Sendable, Equatable {
+    var subject: Subject?
+    var scene = SceneLayout()
+    var turns = 0
+}
+
+// Which composition the guide aims for. Each one but Center puts the subject off-center, at a
+// different distance from the middle, and comes with its own lines on the viewfinder. Auto offers
+// centered and rule of thirds and takes whichever the subject is already nearest, so the next move is
+// always the shortest one.
+enum Composition: String, CaseIterable {
+    case auto, thirds, golden, spiral, triangles, center
+
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .thirds: "Thirds"
+        case .golden: "Golden"
+        case .spiral: "Spiral"
+        case .triangles: "Diagonal"
+        case .center: "Center"
+        }
+    }
+
+    var next: Composition {
+        let all = Self.allCases
+        return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
+    }
+
+    // Centered, filling most of the frame without touching its edges.
+    static let centered = CGRect(x: 0.14, y: 0.19, width: 0.72, height: 0.62)
+
+    // How far from the frame's edges the subject's middle goes, as a share of the frame; nil for Center.
+    // Thirds uses the third lines. Golden uses the golden ratio's lines, a little nearer the middle.
+    // Spiral uses the eye of a golden spiral fitted to the frame, nearer the corner. Diagonal uses the
+    // points where lines from two corners meet the frame's diagonal at right angles (golden triangles),
+    // which depend on the frame's shape. aspect is the frame's width over its height.
+    private func inset(aspect: CGFloat) -> CGFloat? {
+        switch self {
+        case .auto, .thirds: return 1.0 / 3
+        case .golden: return 0.382
+        case .spiral: return 0.2764
+        case .triangles: return aspect * aspect / (aspect * aspect + 1)
+        case .center: return nil
+        }
+    }
+
+    // The areas a subject may sit in, normalized to the visible frame. A tall subject, like a standing
+    // person, goes on the left or right line at full height, and a compact one on any of the four
+    // points where the lines cross, smaller, with the scene around it.
+    // A person turned to one side gets lead room: only the places on the side they face away from, so
+    // the space is in front of them. Auto then leaves the middle too. Auto keeps to the middle for
+    // what belongs there: a group of people, or a scene that mirrors left to right.
+    func areas(isTall: Bool, aspect: CGFloat, facing: Subject.Facing? = nil, belongsInMiddle: Bool = false) -> [CGRect] {
+        guard let inset = inset(aspect: aspect), !(self == .auto && belongsInMiddle) else { return [Self.centered] }
+        let lines = [inset, 1 - inset]
+        let columns = lines.map { CGRect(x: $0 - 0.25, y: 0.19, width: 0.5, height: 0.62) }
+        let points = isTall ? [] : lines.flatMap { y in lines.map { x in CGRect(x: x - 0.22, y: y - 0.165, width: 0.44, height: 0.33) } }
+        guard let facing else { return (self == .auto ? [Self.centered] : []) + columns + points }
+        return (columns + points).filter { facing == .right ? $0.midX < 0.5 : $0.midX > 0.5 }
+    }
+
+    // How far down the frame a person's eyes go in a close portrait: the composition's upper line.
+    func eyeLine(aspect: CGFloat) -> CGFloat { inset(aspect: aspect) ?? 1.0 / 3 }
+
+    // The area whose middle is nearest the subject's. The current one is kept until another is clearly
+    // nearer, so the target doesn't jump between placements.
+    func area(for subject: CGRect, isTall: Bool, aspect: CGFloat, facing: Subject.Facing? = nil, belongsInMiddle: Bool = false,
+              keeping current: CGRect?) -> CGRect {
+        let areas = areas(isTall: isTall, aspect: aspect, facing: facing, belongsInMiddle: belongsInMiddle)
+        func distance(_ area: CGRect) -> CGFloat { hypot((subject.midX - area.midX) * aspect, subject.midY - area.midY) }
+        let nearest = areas.min { distance($0) < distance($1) } ?? Self.centered
+        if let current, areas.contains(current), distance(current) - distance(nearest) < 0.08 { return current }
+        return nearest
+    }
+
+    // Where one of the scene's own lines may go, as shares of the frame: on either of the composition's
+    // lines, and in the middle too when that's allowed. Center has only the middle.
+    func stops(aspect: CGFloat, withMiddle: Bool) -> [CGFloat] {
+        guard let inset = inset(aspect: aspect) else { return [0.5] }
+        return [inset, 1 - inset] + (withMiddle ? [0.5] : [])
+    }
+
+    // The stop nearest a position, keeping the current one until another is clearly nearer.
+    static func nearest(_ stops: [CGFloat], to position: CGFloat, keeping current: CGFloat?) -> CGFloat {
+        let nearest = stops.min { abs($0 - position) < abs($1 - position) } ?? 0.5
+        if let current, stops.contains(current), abs(current - position) - abs(nearest - position) < 0.08 { return current }
+        return nearest
+    }
+
+    // The lines to draw for the area the subject is aimed at, turned so they pass through it. Without
+    // a subject, a chosen composition still shows its lines; Auto shows them only while aiming off-center.
+    func lines(for area: CGRect?, aspect: CGFloat) -> CompositionLines? {
+        guard let inset = inset(aspect: aspect) else { return nil }
+        if self == .auto {
+            guard let area, abs(area.midX - 0.5) > 0.01 || abs(area.midY - 0.5) > 0.01 else { return nil }
+        }
+        let left = (area?.midX ?? 1) < 0.5, top = (area?.midY ?? 1) < 0.5
+        switch self {
+        case .spiral: return .spiral(left: left, top: top)
+        case .triangles: return .triangles(falling: left == top)
+        default: return .grid(inset)
+        }
+    }
+}
+
+// The composition lines on the viewfinder.
+enum CompositionLines: Equatable {
+    case grid(CGFloat) // Two lines each way, this share of the frame in from its edges.
+    case triangles(falling: Bool) // The diagonal from the top-left corner, or from the bottom-left.
+    case spiral(left: Bool, top: Bool) // The corner the spiral winds into.
+
+    // The same lines as the screen has to draw them. The screen stays upright while the phone is held at
+    // this many quarter turns clockwise, where the screen's left edge is the top of the photo at one
+    // turn, and its right edge at three.
+    func onScreen(turns: Int) -> CompositionLines {
+        switch (self, ((turns % 4) + 4) % 4) {
+        case (.triangles(let falling), 1), (.triangles(let falling), 3): return .triangles(falling: !falling)
+        case (.spiral(let left, let top), 1): return .spiral(left: top, top: !left)
+        case (.spiral(let left, let top), 2): return .spiral(left: !left, top: !top)
+        case (.spiral(let left, let top), 3): return .spiral(left: !top, top: left)
+        default: return self
+        }
+    }
+}
+
+// Where the main subject should sit: inside a suggested area when there is one, otherwise centered
+// and filling most of the frame without touching its edges.
 struct FramingGuide: Equatable {
+    // What's being placed: a subject, or with no subject one of the scene's own lines. A horizon is a
+    // level band the width of the frame, an axis an upright one its height, and a point a small square.
+    enum Kind {
+        case subject, horizon, axis, point
+
+        // On a screen held on its side, the horizon runs up the screen and an axis across it.
+        func onScreen(turns: Int) -> Kind {
+            guard turns % 2 != 0 else { return self }
+            return self == .horizon ? .axis : self == .axis ? .horizon : self
+        }
+    }
     static let levelTolerance = 2 * Double.pi / 180
-    let subject: CGRect // Normalized, top-left origin, in the visible part of the frame.
+    let kind: Kind
+    let subject: CGRect // Normalized, top-left origin, in the frame as the photo will be seen.
     let target: CGRect
     // Each below 1 once that part is close enough: the subject's center within 7% of the frame
     // from the target's, and its size within 30% of the target's.
@@ -13,13 +175,25 @@ struct FramingGuide: Equatable {
     let sizeError: Double
     let isTooSmall: Bool
 
-    init(subject: CGRect, suggested area: CGRect? = nil) {
+    // With a face, the target also moves up or down to put the eyes on eyeLine. That applies in full to
+    // a close portrait, where the face is 30% or more of the subject's height, and fades out by 15%: a
+    // full-length person is placed by their whole figure, which leaves modest headroom.
+    init(subject: CGRect, suggested area: CGRect? = nil, face: CGRect? = nil, eyeLine: CGFloat = 1.0 / 3, kind: Kind = .subject) {
+        self.kind = kind
         self.subject = subject
         // Moving the phone changes the subject's position and size, not its shape, so fit its proportions into the area.
-        let area = area ?? CGRect(x: 0.14, y: 0.19, width: 0.72, height: 0.62)
+        let area = area ?? Composition.centered
         let scale = min(area.width / max(subject.width, 0.01), area.height / max(subject.height, 0.01))
         let size = CGSize(width: subject.width * scale, height: subject.height * scale)
-        target = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+        var top = area.midY - size.height / 2
+        if let face {
+            // The eyes sit a little above the middle of a face box.
+            let eyes = (face.minY + face.height * 0.42 - subject.minY) / max(subject.height, 0.01)
+            let onLine = min(max(eyeLine - eyes * size.height, 0.04), max(0.96 - size.height, 0.04))
+            let closeness = min(max((face.height / max(subject.height, 0.01) - 0.15) / 0.15, 0), 1)
+            top += (onLine - top) * closeness
+        }
+        target = CGRect(x: area.midX - size.width / 2, y: top, width: size.width, height: size.height)
         offsetError = Double(hypot(subject.midX - target.midX, subject.midY - target.midY) / 0.07)
         sizeError = Double(abs(log(scale)) / log(1.3))
         isTooSmall = scale > 1
@@ -64,6 +238,17 @@ enum FramingHint: Equatable {
 }
 
 extension CGRect {
+    // From the frame as the photo will be seen to the screen, which stays upright while the phone is
+    // held at this many quarter turns clockwise.
+    func onScreen(turns: Int) -> CGRect {
+        switch ((turns % 4) + 4) % 4 {
+        case 1: return CGRect(x: minY, y: 1 - maxX, width: height, height: width)
+        case 2: return CGRect(x: 1 - maxX, y: 1 - maxY, width: width, height: height)
+        case 3: return CGRect(x: 1 - maxY, y: minX, width: height, height: width)
+        default: return self
+        }
+    }
+
     func scaled(to size: CGSize) -> CGRect {
         CGRect(x: minX * size.width, y: minY * size.height, width: width * size.width, height: height * size.height)
     }
