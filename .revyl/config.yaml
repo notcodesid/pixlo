@@ -1,0 +1,14 @@
+project:
+    id: 61816083-39b2-4df5-a9f9-25d41ef3fe19
+session:
+    idle_timeout_seconds: 1800
+build:
+    framework: ios
+    profiles:
+        development:
+            ios:
+                app_id: "8a44fc39-1b58-47d8-9703-969ccae56f5e"
+                build_commands:
+                    - xcodebuild -project iOS/CoachCamera.xcodeproj -scheme CoachCamera -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+                output_path: build/Build/Products/Debug-iphonesimulator/*.app
+                image: ios-macos-26-xcode-26.5
