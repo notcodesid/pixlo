@@ -67,6 +67,19 @@ struct DoodleCorners: Shape {
     }
 }
 
+// One stroke through the middle of its frame, from side to side or from top to bottom.
+struct DoodleLine: Shape {
+    let isUpright: Bool
+    var seed = 0.0
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addDoodleLine(from: isUpright ? CGPoint(x: rect.midX, y: rect.minY) : CGPoint(x: rect.minX, y: rect.midY),
+                           to: isUpright ? CGPoint(x: rect.midX, y: rect.maxY) : CGPoint(x: rect.maxX, y: rect.midY), seed: seed)
+        return path
+    }
+}
+
 // The grid button's #: two leaning uprights and two crossbars.
 struct DoodleHash: Shape {
     func path(in rect: CGRect) -> Path {

@@ -2,21 +2,23 @@ import SwiftUI
 
 struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("aiFraming") private var aiFraming = false
-    @AppStorage("aiFramingConsent") private var aiFramingConsent = false
     @State private var model = CameraModel()
     @State private var showsGrid = false
-    @State private var showsAIConsent = false
-    private let framingService = AppConfiguration.framingService
+    // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
+    @State private var focusPoint: CGPoint?
 
     var body: some View {
         ZStack {
-            viewfinder
+            // Like the system camera: the whole 3:4 picture sits under the top buttons, on black.
+            VStack(spacing: 0) {
+                viewfinder.padding(.top, 44)
+                Spacer(minLength: 0)
+            }
             VStack(spacing: 0) {
                 ZStack {
                     LevelOverlay(model: model)
                     HStack {
-                        if framingService != nil { aiButton }
+                        compositionButton
                         Spacer()
                         gridButton
                     }
@@ -39,11 +41,13 @@ struct CameraScreen: View {
         }
         // Like the system camera, the screen stays on while the viewfinder runs.
         .onChange(of: model.ready, initial: true) { _, ready in UIApplication.shared.isIdleTimerDisabled = ready }
-        .task(id: model.visibleWidth) { await model.trackSubjects() }
-        .task(id: aiFraming && model.ready) {
-            guard aiFraming, model.ready, let framingService else { return }
-            await model.planFrames(with: framingService)
+        .task { await model.trackSubjects() }
+        .task(id: focusPoint) {
+            guard focusPoint != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { focusPoint = nil }
         }
+        .sensoryFeedback(.selection, trigger: focusPoint) { _, point in point != nil }
         .task(id: model.message) {
             guard let message = model.message else { return }
             try? await Task.sleep(for: .seconds(3))
@@ -51,78 +55,78 @@ struct CameraScreen: View {
             model.message = nil
         }
         .sensoryFeedback(.selection, trigger: showsGrid)
-        .sensoryFeedback(.selection, trigger: aiFraming)
+        .sensoryFeedback(.selection, trigger: model.composition)
         .sensoryFeedback(.selection, trigger: model.lens.zoom)
         .sensoryFeedback(.impact(weight: .light), trigger: model.lens.isFront)
-        .sensoryFeedback(.success, trigger: model.message != nil)
+        .sensoryFeedback(.success, trigger: model.message != nil) { _, isShown in isShown }
         .sensoryFeedback(.impact, trigger: model.isAligned) { _, isAligned in isAligned }
-        .alert("Camera", isPresented: Binding(
+        .alert("Pixlo", isPresented: Binding(
             get: { model.error != nil },
             set: { if !$0 { model.error = nil } }
         )) {
             Button("OK") { model.error = nil }
-            Button("Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+            // Settings only helps when the problem is a permission.
+            if model.errorIsPermission {
+                Button("Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
                 }
             }
         } message: { Text(model.error ?? "") }
-        .confirmationDialog("Use AI framing?", isPresented: $showsAIConsent, titleVisibility: .visible) {
-            Button("Turn on") {
-                aiFramingConsent = true
-                aiFraming = true
-            }
-        } message: {
-            Text("While the camera is open, Pixlo sends a snapshot of the view to its framing server every few seconds, and a vision model picks the subject and where it should sit. Live video stays on your iPhone.")
-        }
     }
 
-    // Shown only when a framing server is configured. Yellow while on, like the system camera's active
-    // settings; it pulses while the model looks and turns red if it can't be reached.
-    private var aiButton: some View {
-        Button {
-            if aiFraming { aiFraming = false }
-            else if aiFramingConsent { aiFraming = true }
-            else { showsAIConsent = true }
-        } label: {
-            Image(systemName: "sparkles")
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(aiFraming ? (model.planFailed ? Color.red : .yellow) : .white.opacity(0.55))
-                .symbolEffect(.pulse, isActive: model.isPlanning)
-                .shadow(color: .black.opacity(0.5), radius: 2)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("AI framing")
-        .accessibilityValue(aiFraming ? "On" : "Off")
-        .accessibilityIdentifier("aiFramingButton")
-    }
-
-    // The camera fills the screen, cutting off the sides of the 3:4 frame. Only the visible part
-    // is analyzed and saved, so the model needs to know how much of the frame's width that is.
+    // Shows the camera's whole 3:4 frame, so the saved photo is exactly what was framed.
     private var viewfinder: some View {
         GeometryReader { geometry in
             ZStack {
                 Color(white: 0.07)
-                #if targetEnvironment(simulator)
-                SimulatorPreview()
-                #else
-                CameraPreview(session: model.camera.session)
-                #endif
-                if showsGrid { CompositionGrid() }
-                FramingOverlay(model: model)
-                if !model.ready { CameraPlaceholder() }
+                Group {
+                    #if targetEnvironment(simulator)
+                    SimulatorPreview()
+                    #else
+                    CameraPreview(session: model.camera.session)
+                    #endif
+                    if showsGrid { CompositionGrid() }
+                    CompositionOverlay(model: model, showsGrid: showsGrid)
+                    FramingOverlay(model: model)
+                    if !model.ready { CameraPlaceholder() }
+                    if let focusPoint { FocusMark().position(focusPoint) }
+                }
+                .allowsHitTesting(false)
             }
-            .onChange(of: geometry.size, initial: true) { _, size in
-                model.visibleWidth = min(1, size.width / max(size.height, 1) * 4 / 3)
+            // Tap to focus and expose there, like the system camera.
+            .contentShape(Rectangle())
+            .onTapGesture { location in
+                guard model.ready else { return }
+                focusPoint = location
+                model.focus(at: CGPoint(x: location.x / max(geometry.size.width, 1), y: location.y / max(geometry.size.height, 1)))
             }
+            .animation(.easeOut(duration: 0.15), value: focusPoint)
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        .aspectRatio(3.0 / 4, contentMode: .fit)
+        .clipped()
+        .accessibilityIdentifier("viewfinder")
     }
 
-    // Floats over the viewfinder; the soft shadow keeps it readable on bright scenes.
+    // Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like
+    // the system camera's active settings.
+    private var compositionButton: some View {
+        Button { model.composition = model.composition.next } label: {
+            Text(model.composition.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Composition")
+        .accessibilityValue(model.composition.title)
+        .accessibilityIdentifier("compositionButton")
+    }
+
     private var gridButton: some View {
         Button { showsGrid.toggle() } label: {
             DoodleHash()
@@ -297,7 +301,7 @@ private struct HintView: View {
     var body: some View {
         ZStack {
             switch model.hint {
-            case .turn(let angle): symbol("arrow.right").rotationEffect(.radians(angle))
+            case .turn(let angle): symbol("arrow.right").rotationEffect(.radians(onScreen(angle)))
             case .closer: symbol("arrow.up.left.and.arrow.down.right")
             case .back: symbol("arrow.down.right.and.arrow.up.left")
             case .straighten(let clockwise): symbol(clockwise ? "rotate.right" : "rotate.left")
@@ -311,6 +315,10 @@ private struct HintView: View {
         .accessibilityHidden(model.hint == nil)
     }
 
+    // The hint's direction is in the frame as the photo will be seen. The screen stays upright, so a
+    // phone held a quarter turn clockwise shows that frame's right as up.
+    private func onScreen(_ angle: Double) -> Double { angle - Double(model.turns) * .pi / 2 }
+
     private func symbol(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 30, weight: .semibold))
@@ -319,7 +327,7 @@ private struct HintView: View {
 
     private var description: String {
         switch model.hint {
-        case .turn(let angle): "Point the phone \(Self.direction(angle))"
+        case .turn(let angle): "Point the phone \(Self.direction(onScreen(angle)))"
         case .closer: "Move closer"
         case .back: "Step back"
         case .straighten: "Straighten the phone"
@@ -354,9 +362,10 @@ private struct FramingOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             if let guide = model.guide {
-                GuideMarks(subject: guide.subject.scaled(to: geometry.size),
-                           target: guide.target.scaled(to: geometry.size),
-                           label: model.plan?.subject,
+                // The guide is in the frame as the photo will be seen; the screen stays upright.
+                GuideMarks(kind: guide.kind.onScreen(turns: model.turns),
+                           subject: guide.subject.onScreen(turns: model.turns).scaled(to: geometry.size),
+                           target: guide.target.onScreen(turns: model.turns).scaled(to: geometry.size),
                            isAligned: model.isAligned)
             }
         }
@@ -370,42 +379,70 @@ private struct LevelOverlay: View {
     let model: CameraModel
 
     var body: some View {
-        if let tilt = model.tilt {
-            LevelIndicator(tilt: tilt, isLevel: model.isLevel)
+        if let tilt = model.tilt, let lean = model.lean {
+            // Turned with the phone's hold, so the line follows the horizon in a sideways hold too.
+            LevelIndicator(tilt: lean, isLevel: model.isLevel)
+                .rotationEffect(.radians(lean - tilt))
                 .shadow(color: .black.opacity(0.4), radius: 2)
                 .accessibilityHidden(true)
         }
     }
 }
 
-// Corner marks where the subject should sit, and the subject's outline until it's there. When the
-// vision model chose the subject, its name sits above the outline.
+// Where the thing being placed is, in orange until it's there, and where it should sit, in white and
+// then green. A subject has an outline and corner marks. The horizon is a line across the frame with
+// a tick at each side to bring it to, and a scene's axis the same turned upright. The point leading
+// lines meet at is a small circle with corner marks.
 private struct GuideMarks: View {
+    let kind: FramingGuide.Kind
     let subject: CGRect
     let target: CGRect
-    let label: String?
     let isAligned: Bool
 
     var body: some View {
+        let now = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+        let aim = StrokeStyle(lineWidth: isAligned ? 3 : 2.5, lineCap: .round, lineJoin: .round)
+        let aimColor = isAligned ? Color.green : .white
         ZStack {
-            if !isAligned {
-                if let label {
-                    Text(label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .fixedSize()
-                        .position(x: subject.midX, y: max(subject.minY - 12, 10))
+            switch kind {
+            case .subject, .point:
+                if !isAligned {
+                    if kind == .point {
+                        DoodleCircle(seed: 5, inset: 1).stroke(.orange, style: now)
+                            .frame(width: 30, height: 30)
+                            .position(x: subject.midX, y: subject.midY)
+                    } else {
+                        DoodleRect(seed: 4).stroke(.orange, style: now)
+                            .frame(width: subject.width, height: subject.height)
+                            .position(x: subject.midX, y: subject.midY)
+                    }
                 }
-                DoodleRect(seed: 4)
-                    .stroke(.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .frame(width: subject.width, height: subject.height)
-                    .position(x: subject.midX, y: subject.midY)
+                DoodleCorners(length: min(22, target.width / 4, target.height / 4), seed: 6).stroke(aimColor, style: aim)
+                    .frame(width: target.width, height: target.height)
+                    .position(x: target.midX, y: target.midY)
+            case .horizon:
+                if !isAligned {
+                    DoodleLine(isUpright: false, seed: 4).stroke(.orange, style: now)
+                        .frame(width: max(subject.width - 16, 1), height: 2)
+                        .position(x: subject.midX, y: subject.midY)
+                }
+                ForEach([target.minX + 20, target.maxX - 20], id: \.self) { x in
+                    DoodleLine(isUpright: false, seed: 6).stroke(aimColor, style: aim)
+                        .frame(width: 28, height: 2)
+                        .position(x: x, y: target.midY)
+                }
+            case .axis:
+                if !isAligned {
+                    DoodleLine(isUpright: true, seed: 4).stroke(.orange, style: now)
+                        .frame(width: 2, height: max(subject.height - 16, 1))
+                        .position(x: subject.midX, y: subject.midY)
+                }
+                ForEach([target.minY + 20, target.maxY - 20], id: \.self) { y in
+                    DoodleLine(isUpright: true, seed: 6).stroke(aimColor, style: aim)
+                        .frame(width: 2, height: 28)
+                        .position(x: target.midX, y: y)
+                }
             }
-            DoodleCorners(length: min(22, target.width / 4, target.height / 4), seed: 6)
-                .stroke(isAligned ? Color.green : .white,
-                        style: StrokeStyle(lineWidth: isAligned ? 3 : 2.5, lineCap: .round, lineJoin: .round))
-                .frame(width: target.width, height: target.height)
-                .position(x: target.midX, y: target.midY)
         }
         .shadow(color: .black.opacity(0.5), radius: 2)
     }
@@ -433,11 +470,102 @@ private struct LevelIndicator: View {
     }
 }
 
+// The yellow square the system camera shows where it was told to focus, hand-drawn like the rest.
+private struct FocusMark: View {
+    var body: some View {
+        DoodleRect(seed: 9)
+            .stroke(.yellow, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            .frame(width: 76, height: 76)
+            .shadow(color: .black.opacity(0.5), radius: 2)
+            .transition(.opacity)
+            .accessibilityHidden(true)
+    }
+}
+
+// The lines of the composition the guide is aiming for. Reads the model itself so a change of
+// lines redraws only this overlay.
+private struct CompositionOverlay: View {
+    let model: CameraModel
+    let showsGrid: Bool
+
+    var body: some View {
+        ZStack {
+            switch model.lines?.onScreen(turns: model.turns) {
+            // The grid button already draws the third lines.
+            case .grid(let inset): if !(showsGrid && inset == 1.0 / 3) { CompositionGrid(inset: inset) }
+            case .triangles(let falling): GoldenTriangles(falling: falling).stroke(.white.opacity(0.45), lineWidth: 1)
+            case .spiral(let left, let top): GoldenSpiral(left: left, top: top).stroke(.white.opacity(0.45), lineWidth: 1)
+            case nil: EmptyView()
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// The frame's diagonal, with a line from each other corner meeting it at a right angle.
+private struct GoldenTriangles: Shape {
+    let falling: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // Drawn for the diagonal from the top-left corner, then mirrored for the other one.
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: falling ? rect.minX + x : rect.maxX - x, y: rect.minY + y) }
+        let width = rect.width, height = rect.height
+        let foot = width * width / max(width * width + height * height, 1)
+        var path = Path()
+        path.move(to: point(0, 0))
+        path.addLine(to: point(width, height))
+        path.move(to: point(width, 0))
+        path.addLine(to: point(foot * width, foot * height))
+        path.move(to: point(0, height))
+        path.addLine(to: point((1 - foot) * width, (1 - foot) * height))
+        return path
+    }
+}
+
+// A golden spiral stretched to the frame, winding into the given corner's quarter, where the subject goes.
+private struct GoldenSpiral: Shape {
+    let left: Bool
+    let top: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // Quarter circles through a golden rectangle's shrinking squares, each 1/φ the size of the one
+        // before: the first fills the left square, and the rest wind in toward the bottom right.
+        let phi = (1 + sqrt(5.0)) / 2
+        var centerX = 1.0, centerY = 1.0, radius = 1.0
+        var points: [(x: Double, y: Double)] = []
+        for quarter in 0..<10 {
+            for step in 0...12 where quarter == 0 || step > 0 {
+                let angle = Double.pi + (Double(quarter) + Double(step) / 12) * Double.pi / 2
+                points.append((centerX + radius * cos(angle), centerY + radius * sin(angle)))
+            }
+            // The next circle is centered along the line to where this one ended.
+            let end = Double.pi + Double(quarter + 1) * Double.pi / 2
+            let shift = radius - radius / phi
+            centerX += shift * cos(end)
+            centerY += shift * sin(end)
+            radius /= phi
+        }
+        // The rectangle's long side runs along the frame's, and the spiral is flipped into its corner.
+        let isPortrait = rect.height > rect.width
+        var path = Path()
+        path.addLines(points.map { point in
+            var x = point.x / phi, y = point.y
+            if isPortrait { swap(&x, &y) }
+            if left { x = 1 - x }
+            if top { y = 1 - y }
+            return CGPoint(x: rect.minX + CGFloat(x) * rect.width, y: rect.minY + CGFloat(y) * rect.height)
+        })
+        return path
+    }
+}
+
 private struct CompositionGrid: View {
+    var inset: CGFloat = 1.0 / 3
+
     var body: some View {
         GeometryReader { geometry in
             Path { path in
-                for fraction in [CGFloat(1.0 / 3), CGFloat(2.0 / 3)] {
+                for fraction in [inset, 1 - inset] {
                     path.move(to: CGPoint(x: geometry.size.width * fraction, y: 0))
                     path.addLine(to: CGPoint(x: geometry.size.width * fraction, y: geometry.size.height))
                     path.move(to: CGPoint(x: 0, y: geometry.size.height * fraction))

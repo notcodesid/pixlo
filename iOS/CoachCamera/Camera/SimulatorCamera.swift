@@ -5,8 +5,6 @@ import SwiftUI
 // instead. Starting needs no camera permission; capture returns the photo as JPEG data.
 @MainActor
 final class SimulatorCamera {
-    private var continuation: AsyncStream<Sighting>.Continuation?
-    private var visibleWidth: CGFloat = 1
 
     func start() async throws {}
     func stop() {}
@@ -14,45 +12,22 @@ final class SimulatorCamera {
     func lens() async -> CameraLens { CameraLens() }
     func zoom(to level: Double) async -> CameraLens { CameraLens() }
     func flip() async throws -> CameraLens { CameraLens() }
+    // The sample photo has nothing to focus.
+    func focus(at point: CGPoint) {}
+    // There are no motion sensors to report a tilt, and no scene to read with it.
+    func level(_ tilt: Double?) {}
 
     func capture() async throws -> Data {
         guard let jpeg = Self.jpeg else { throw CameraService.CameraError.captureFailed }
         return jpeg
     }
 
-    // The simulator can't run Vision's saliency model, so this reports the drawn figure's bounds
-    // the way SubjectTracker reports a detected subject: normalized to the visible middle of the frame.
-    func subjects(visibleWidth: CGFloat) -> AsyncStream<Sighting> {
-        self.visibleWidth = visibleWidth
-        let (stream, continuation) = AsyncStream.makeStream(of: Sighting.self)
-        self.continuation = continuation
-        continuation.yield(.salient(figure))
-        return stream
-    }
-
-    // The sample photo never moves, so following a subject just reports it where the model saw it.
-    func follow(_ box: CGRect?) {
-        continuation?.yield(box.map(Sighting.followed) ?? .salient(figure))
-    }
-
-    // What the screen shows of the sample photo, with the long edge at 512 pixels, like a camera snapshot.
-    func snapshot() async -> Data? {
-        guard let image = Self.photo.cgImage else { return nil }
-        let width = CGFloat(image.width) * visibleWidth
-        guard let visible = image.cropping(to: CGRect(x: (CGFloat(image.width) - width) / 2, y: 0, width: width, height: CGFloat(image.height))) else { return nil }
-        let scale = min(1, 512 / CGFloat(max(visible.width, visible.height)))
-        let size = CGSize(width: CGFloat(visible.width) * scale, height: CGFloat(visible.height) * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in
-            UIImage(cgImage: visible).draw(in: CGRect(origin: .zero, size: size))
-        }
-    }
-
-    private var figure: CGRect {
-        let figure = CGRect(x: 464.0 / 1200, y: 690.0 / 1600, width: 192.0 / 1200, height: 730.0 / 1600)
-        let hidden = (1 - visibleWidth) / 2
-        return CGRect(x: (figure.minX - hidden) / visibleWidth, y: figure.minY, width: figure.width / visibleWidth, height: figure.height)
+    // The simulator can't run Vision's saliency model, so this reports the drawn figure the way
+    // SubjectTracker reports a person: its bounds and its head, as shares of the 1200 × 1600 sample photo.
+    func subjects() -> AsyncStream<Sighting> {
+        let figure = Subject(box: CGRect(x: 464.0 / 1200, y: 690.0 / 1600, width: 192.0 / 1200, height: 730.0 / 1600),
+                             face: CGRect(x: 502.0 / 1200, y: 690.0 / 1600, width: 116.0 / 1200, height: 116.0 / 1600), people: 1)
+        return AsyncStream { $0.yield(Sighting(subject: figure)) }
     }
 
     static let photo: UIImage = {

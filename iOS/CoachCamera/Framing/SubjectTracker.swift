@@ -1,101 +1,160 @@
 @preconcurrency import AVFoundation
-import CoreImage
 import Vision
 
-// What the camera reports about the subject. Boxes are normalized to the visible part of the
-// frame with a top-left origin.
-enum Sighting: Sendable {
-    case salient(CGRect?) // On-device guess: the standout object nearest the middle, if any.
-    case followed(CGRect) // The vision model's subject, tracked live.
-    case lost // Tracking the model's subject failed.
-}
-
-// Finds the object the phone is pointed at in preview frames about ten times a second, or follows a given
-// subject on every frame. The stream continuation, visible width, tracking state, pending snapshot,
-// and frame timing are confined to queue.
+// Studies preview frames about ten times a second. It finds what the phone is pointed at: a person or
+// a group when there are faces, otherwise the object that stands out. It also reads the scene: the
+// horizon, where leading lines meet, and whether the frame mirrors left to right. Everything is
+// reported in the frame as the photo will be seen, upright however the phone is held. The stream
+// continuation, frame timing, tilt, hold, and everything remembered between frames are confined to queue.
 final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: "camera.subject.tracking")
     private var continuation: AsyncStream<Sighting>.Continuation?
-    private var visibleWidth: CGFloat = 1
     private var lastFrame = CMTime.zero
-    private var tracking: VNTrackObjectRequest?
-    private var misses = 0
-    private var sequence = VNSequenceRequestHandler()
-    private var pendingSnapshot: CheckedContinuation<Data?, Never>?
-    private let context = CIContext()
+    private var tilt: Double?
+    private var turns = 0
+    private var facing: Subject.Facing?
+    private var isSymmetrical = false
+    private var horizon = Steady<CGFloat>(), meetingPoint = Steady<CGPoint>(), axis = Steady<CGFloat>()
 
-    // visibleWidth is the share of the frame's width the screen shows, centered.
-    func subjects(visibleWidth: CGFloat) -> AsyncStream<Sighting> {
+    // Reports each look at the frame.
+    func subjects() -> AsyncStream<Sighting> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            queue.async {
-                self.visibleWidth = visibleWidth
-                self.continuation = continuation
-            }
+            queue.async { self.continuation = continuation }
         }
     }
 
-    // Starts following a subject from the next frame, or goes back to saliency when box is nil.
-    func follow(_ box: CGRect?) {
-        queue.async {
-            self.sequence = VNSequenceRequestHandler()
-            self.misses = 0
-            self.tracking = box.map { box in
-                let request = VNTrackObjectRequest(detectedObjectObservation: VNDetectedObjectObservation(boundingBox: self.frameBox(box)))
-                request.trackingLevel = .accurate
-                return request
-            }
-        }
-    }
-
-    // The next frame's visible part as a small JPEG for the vision model.
-    func snapshot() async -> Data? {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                self.pendingSnapshot?.resume(returning: nil)
-                self.pendingSnapshot = continuation
-            }
-        }
+    // How far the phone is rolled from upright, clockwise in radians, or nil while it's held flat.
+    func level(_ tilt: Double?) {
+        queue.async { self.tilt = tilt }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let frame = sampleBuffer.imageBuffer else { return }
-        if let pending = pendingSnapshot {
-            pendingSnapshot = nil
-            pending.resume(returning: jpeg(frame))
-        }
-        guard let continuation else { return }
-        if let tracking {
-            let tracked = (try? sequence.perform([tracking], on: frame, orientation: .up)) != nil
-                ? tracking.results?.first as? VNDetectedObjectObservation : nil
-            if let tracked, tracked.confidence >= 0.3 {
-                tracking.inputObservation = tracked
-                misses = 0
-                continuation.yield(.followed(visibleBox(tracked.boundingBox)))
-            } else if misses < 15 {
-                // Rides out brief drops, like motion blur, for about half a second before giving up.
-                misses += 1
-            } else {
-                self.tracking = nil
-                continuation.yield(.lost)
-            }
-            return
-        }
+        guard let frame = sampleBuffer.imageBuffer, let continuation else { return }
         let time = sampleBuffer.presentationTimeStamp
         guard (time - lastFrame).seconds >= 0.1 else { return }
         lastFrame = time
-        continuation.yield(.salient(Self.subject(in: VNImageRequestHandler(cvPixelBuffer: frame, orientation: .up), visibleWidth: visibleWidth)))
+        let hold = turns
+        var sighting = look(at: frame, tilt: tilt)
+        // A new hold is a new frame, so what was read in the old one doesn't carry over.
+        if turns != hold { (horizon, meetingPoint, axis) = (Steady(), Steady(), Steady()) }
+        // A scene reading has to hold still over a few frames before it moves the guide.
+        sighting.scene.horizon = horizon.update(sighting.scene.horizon, within: 0.06) { abs($0 - $1) }
+        sighting.scene.axis = axis.update(sighting.scene.axis, within: 0.06) { abs($0 - $1) }
+        sighting.scene.meetingPoint = meetingPoint.update(sighting.scene.meetingPoint, within: 0.1) { hypot($0.x - $1.x, $0.y - $1.y) }
+        continuation.yield(sighting)
     }
 
-    // The salient object nearest the middle of the screen, which is usually what the phone is pointed at,
-    // normalized to the visible part with a top-left origin, or nil if nothing stands out. Vision reports
-    // results relative to the region of interest.
-    private static func subject(in handler: VNImageRequestHandler, visibleWidth: CGFloat) -> CGRect? {
-        let request = VNGenerateObjectnessBasedSaliencyImageRequest()
-        request.regionOfInterest = CGRect(x: (1 - visibleWidth) / 2, y: 0, width: visibleWidth, height: 1)
-        try? handler.perform([request])
-        guard let box = request.results?.first?.salientObjects?
-            .map(\.boundingBox).min(by: { rank($0) < rank($1) }) else { return nil }
-        return CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+    // What one frame shows on its own, before the scene readings are steadied. The frame is upright on
+    // screen; Vision is told which way up the photo is, and answers in that upright photo.
+    func look(at frame: CVPixelBuffer, tilt: Double?) -> Sighting {
+        let lean = settleHold(at: tilt)
+        // Held a quarter turn clockwise, the screen's left edge is the photo's top, which is what .right says.
+        let orientation: CGImagePropertyOrientation = [.up, .right, .down, .left][turns]
+        return Sighting(subject: subject(in: VNImageRequestHandler(cvPixelBuffer: frame, orientation: orientation)),
+                        scene: scene(in: frame, lean: lean), turns: turns)
+    }
+
+    // Which way up the phone is held: the quarter turn its tilt is nearest, changed only once the tilt
+    // is within 30° of another, so a diagonal hold doesn't flip between two. Held flat, the last hold
+    // stands. Returns how far the phone leans from that hold, clockwise.
+    private func settleHold(at tilt: Double?) -> Double? {
+        guard let tilt else { return nil }
+        let nearest = (tilt / (.pi / 2)).rounded()
+        if abs(tilt - nearest * .pi / 2) < .pi / 6 { turns = ((Int(nearest) % 4) + 4) % 4 }
+        var lean = tilt - Double(turns) * .pi / 2
+        if lean > .pi { lean -= 2 * .pi }
+        if lean < -.pi { lean += 2 * .pi }
+        return lean
+    }
+
+    // The scene is only read within 20° of level: a level line in the world then crosses the frame at
+    // the phone's lean, which is how the horizon is told from other edges. Held flat, as over a table,
+    // only symmetry means anything.
+    private func scene(in frame: CVPixelBuffer, lean: Double?) -> SceneLayout {
+        if let lean, abs(lean) > 0.35 { return SceneLayout() }
+        guard let grid = SceneGrid(frame: frame, turns: turns) else { return SceneLayout() }
+        // Leaning the phone clockwise turns the picture the other way.
+        let reading = SceneAnalyzer.read(grid, slope: lean.map { -tan($0) })
+        // Counted as symmetrical from a score of 0.55, until it drops below 0.45.
+        isSymmetrical = reading.symmetry >= (isSymmetrical ? 0.45 : 0.55)
+        return SceneLayout(horizon: reading.horizon.map { CGFloat($0) }, meetingPoint: reading.meetingPoint,
+                           axis: isSymmetrical ? CGFloat(reading.axis) : nil)
+    }
+
+    // Vision reports results with a bottom-left origin. Each request runs on its own, so one failing
+    // leaves the others' results.
+    private func subject(in handler: VNImageRequestHandler) -> Subject? {
+        let saliency = VNGenerateObjectnessBasedSaliencyImageRequest()
+        let faces = VNDetectFaceLandmarksRequest()
+        let people = VNDetectHumanRectanglesRequest()
+        people.upperBodyOnly = false
+        for request in [saliency, faces, people] as [VNImageBasedRequest] { try? handler.perform([request]) }
+        let objects = saliency.results?.first?.salientObjects?.map(\.boundingBox) ?? []
+        let found = (faces.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }
+        guard let nearest = found.first else {
+            facing = nil
+            // The salient object nearest the middle of the screen, which is usually what the phone is pointed at.
+            return objects.min(by: { Self.rank($0) < Self.rank($1) }).map { Subject(box: Self.upright($0)) }
+        }
+        // The photo is of the nearest person and anyone about as near: a face at least 60% as tall.
+        // Smaller faces belong to people in the background.
+        let group = found.filter { $0.boundingBox.height >= nearest.boundingBox.height * 0.6 }
+        let bodies = people.results?.map(\.boundingBox) ?? []
+        var box = CGRect.null, face = CGRect.null
+        for person in group {
+            box = box.union(Self.body(of: person.boundingBox, people: bodies, objects: objects))
+            face = face.union(person.boundingBox)
+        }
+        // A group faces every which way, so only someone alone gets room in front of them.
+        if group.count == 1 { updateFacing(nearest) } else { facing = nil }
+        // A body can be reported past the frame's edge; what the frame shows of it ends there.
+        let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        return Subject(box: Self.upright(box.intersection(frame)), face: Self.upright(face.intersection(frame)), facing: facing, people: group.count)
+    }
+
+    // The person's whole figure as far as the frame shows it: the detected body around the face, else
+    // the standout object around it, else a head-and-shoulders guess from the face alone.
+    private static func body(of face: CGRect, people: [CGRect], objects: [CGRect]) -> CGRect {
+        let middle = CGPoint(x: face.midX, y: face.midY)
+        let largest: ([CGRect]) -> CGRect? = { boxes in
+            boxes.filter { $0.contains(middle) }.max { $0.width * $0.height < $1.width * $1.height }
+        }
+        if let body = largest(people) ?? largest(objects) { return body.union(face) }
+        let guess = CGRect(x: face.midX - face.width * 1.3, y: face.minY - face.height * 2, width: face.width * 2.6, height: face.height * 3.3)
+        return guess.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    // Which way the person faces on screen, from where the nose sits across the outline of the face:
+    // near the middle when they look at the camera, toward one side when they turn that way. A side is
+    // held until the nose is clearly back near the middle, so the guide doesn't swap sides at the edge.
+    // Checked against portraits of people facing each way, and their mirror images.
+    private func updateFacing(_ face: VNFaceObservation) {
+        guard let across = Self.turn(of: face) else { facing = nil; return }
+        switch facing {
+        case .right: if across < 0.55 { facing = nil }
+        case .left: if across > 0.45 { facing = nil }
+        case nil: if across > 0.65 { facing = .right } else if across < 0.35 { facing = .left }
+        }
+    }
+
+    // How far the face is turned, from 0 for fully left on screen to 1 for fully right. In full profile
+    // the outline no longer spans the face, so Vision's own reading of the turn decides: positive is right.
+    static func turn(of face: VNFaceObservation) -> CGFloat? {
+        if let yaw = face.yaw?.doubleValue, abs(yaw) > 1.4 { return yaw > 0 ? 1 : 0 }
+        return noseAcrossFace(face)
+    }
+
+    // How far across the face's outline the nose sits, from 0 at its left edge on screen to 1 at its right.
+    static func noseAcrossFace(_ face: VNFaceObservation) -> CGFloat? {
+        guard let nose = face.landmarks?.nose?.normalizedPoints, !nose.isEmpty,
+              let outline = face.landmarks?.faceContour?.normalizedPoints.map(\.x),
+              let left = outline.min(), let right = outline.max(), right - left > 0.05 else { return nil }
+        return (nose.map(\.x).reduce(0, +) / CGFloat(nose.count) - left) / (right - left)
+    }
+
+    // Vision's bottom-left origin to the screen's top-left.
+    private static func upright(_ box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
 
     // The box's distance from the middle, zero when it covers the middle, then the larger box first.
@@ -104,26 +163,31 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         let dy = max(box.minY - 0.5, 0.5 - box.maxY, 0)
         return (hypot(dx, dy), -box.width * box.height)
     }
+}
 
-    // Visible part, top-left origin -> whole frame, bottom-left origin (Vision's convention), and back.
-    private func frameBox(_ box: CGRect) -> CGRect {
-        CGRect(x: (1 - visibleWidth) / 2 + box.minX * visibleWidth, y: 1 - box.maxY, width: box.width * visibleWidth, height: box.height)
-    }
+// Holds a reading back until it has been seen three times running in about the same place, and keeps
+// it through a few missed frames after that, so a guess from one odd frame never moves the guide.
+struct Steady<Value> {
+    private var last: Value?
+    private var shown: Value?
+    private var hits = 0
+    private var misses = 0
 
-    private func visibleBox(_ box: CGRect) -> CGRect {
-        CGRect(x: (box.minX - (1 - visibleWidth) / 2) / visibleWidth, y: 1 - box.maxY, width: box.width / visibleWidth, height: box.height)
-    }
-
-    // Crops to what the screen shows and scales the long edge to 512 pixels: enough for the model to see the layout, and quick to upload.
-    private func jpeg(_ frame: CVPixelBuffer) -> Data? {
-        let image = CIImage(cvPixelBuffer: frame)
-        let extent = image.extent
-        let visible = CGRect(x: extent.minX + extent.width * (1 - visibleWidth) / 2, y: extent.minY,
-                             width: extent.width * visibleWidth, height: extent.height)
-        let scale = min(1, 512 / max(visible.width, visible.height))
-        let output = image.cropped(to: visible).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        return context.jpegRepresentation(of: output, colorSpace: space,
-                                          options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7])
+    mutating func update(_ value: Value?, within tolerance: CGFloat, distance: (Value, Value) -> CGFloat) -> Value? {
+        guard let value else {
+            misses += 1
+            if misses > 3 { (last, shown, hits) = (nil, nil, 0) }
+            return shown
+        }
+        misses = 0
+        if let last, distance(last, value) < tolerance {
+            hits += 1
+        } else {
+            // A jump starts the count over, and nothing shows until the new place holds.
+            (hits, shown) = (1, nil)
+        }
+        last = value
+        if hits >= 3 { shown = value }
+        return shown
     }
 }
