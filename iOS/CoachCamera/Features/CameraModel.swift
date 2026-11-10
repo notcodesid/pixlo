@@ -14,7 +14,7 @@ final class CameraModel {
     // The camera's zoom levels and which camera is in use, for the zoom and flip buttons.
     private(set) var lens = CameraLens()
     private(set) var isSwitching = false
-    // The share of the 3:4 frame's width the full-screen preview shows, centered. Set by the screen.
+    // The share of the 3:4 frame's width the preview shows, centered. Set by the screen, which shows all of it.
     var visibleWidth: CGFloat = 1
     private(set) var guide: FramingGuide?
     // While there's a subject: the one next move, and how close the shot is to lined up, from 0 to 1.
@@ -191,8 +191,8 @@ final class CameraModel {
         message = nil
         defer { activity = .idle }
         do {
-            let photo = try await camera.capture()
-            pendingPhoto = await PhotoService.cropped(photo, toWidth: visibleWidth)
+            // Saved exactly as the camera delivered it: no crop and no second compression.
+            pendingPhoto = try await camera.capture()
             try await savePendingPhoto()
         } catch { self.error = error.localizedDescription }
     }

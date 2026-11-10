@@ -11,7 +11,11 @@ struct CameraScreen: View {
 
     var body: some View {
         ZStack {
-            viewfinder
+            // Like the system camera: the whole 3:4 picture sits under the top buttons, on black.
+            VStack(spacing: 0) {
+                viewfinder.padding(.top, 44)
+                Spacer(minLength: 0)
+            }
             VStack(spacing: 0) {
                 ZStack {
                     LevelOverlay(model: model)
@@ -99,8 +103,8 @@ struct CameraScreen: View {
         .accessibilityIdentifier("aiFramingButton")
     }
 
-    // The camera fills the screen, cutting off the sides of the 3:4 frame. Only the visible part
-    // is analyzed and saved, so the model needs to know how much of the frame's width that is.
+    // Shows the camera's whole 3:4 frame, so the saved photo is exactly what was framed. The model is
+    // told how much of the frame's width is visible, which is all of it in this shape.
     private var viewfinder: some View {
         GeometryReader { geometry in
             ZStack {
@@ -118,7 +122,8 @@ struct CameraScreen: View {
                 model.visibleWidth = min(1, size.width / max(size.height, 1) * 4 / 3)
             }
         }
-        .ignoresSafeArea()
+        .aspectRatio(3.0 / 4, contentMode: .fit)
+        .clipped()
         .allowsHitTesting(false)
     }
 

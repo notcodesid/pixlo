@@ -56,6 +56,8 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         session.sessionPreset = .photo
         guard session.canAddOutput(output) else { session.commitConfiguration(); throw CameraError.unavailable }
         session.addOutput(output)
+        // Lets each photo ask for the system camera's full processing (Deep Fusion, Smart HDR, Night mode).
+        output.maxPhotoQualityPrioritization = .quality
         // Upright preview frames for the framing guide. Photos still work if this output can't be added.
         frames.alwaysDiscardsLateVideoFrames = true
         frames.setSampleBufferDelegate(tracker, queue: tracker.queue)
@@ -90,10 +92,21 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         input = next
         if let connection = frames.connection(with: .video) { orient(connection) }
         session.commitConfiguration()
+        useFullResolution(of: device)
         // Zoom factor 1 is the widest lens. When that's the ultra wide, the system camera calls the next lens 1×.
         zoomScale = device.constituentDevices.first?.deviceType == .builtInUltraWideCamera
             ? device.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 1 : 1
         setZoom(1, animated: false)
+    }
+
+    // Photos come out at the system camera's default size: the largest this camera offers up to 24
+    // megapixels, which is 12 where 24 isn't offered. The camera's format is settled once the session
+    // has committed the new input, so this runs after that.
+    private func useFullResolution(of device: AVCaptureDevice) {
+        func pixels(_ size: CMVideoDimensions) -> Int { Int(size.width) * Int(size.height) }
+        let sizes = device.activeFormat.supportedMaxPhotoDimensions.sorted { pixels($0) < pixels($1) }
+        guard let size = sizes.last(where: { pixels($0) <= 25_000_000 }) ?? sizes.first else { return }
+        output.maxPhotoDimensions = size
     }
 
     // Upright, and mirrored for the front camera so frames and photos match its mirrored preview,
@@ -166,7 +179,12 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
                 guard self.pending == nil else { continuation.resume(throwing: CameraError.busy); return }
                 self.pending = continuation
                 if let connection = self.output.connection(with: .video) { self.orient(connection) }
-                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                // Like the system camera's defaults: HEIF where the phone can encode it, at full size, with
+                // quality put ahead of speed. The photo is saved as delivered, HDR gain map and metadata included.
+                let settings = self.output.availablePhotoCodecTypes.contains(.hevc)
+                    ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc]) : AVCapturePhotoSettings()
+                settings.maxPhotoDimensions = self.output.maxPhotoDimensions
+                settings.photoQualityPrioritization = self.output.maxPhotoQualityPrioritization
                 self.output.capturePhoto(with: settings, delegate: self)
             }
         }
