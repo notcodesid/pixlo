@@ -3,7 +3,8 @@ import Vision
 
 // Studies preview frames about ten times a second. It finds what the phone is pointed at: a person or
 // a group when there are faces, otherwise the object that stands out. It also reads the scene: the
-// horizon, where leading lines meet, and whether the frame mirrors left to right. Everything is
+// horizon, where leading lines meet, whether the frame mirrors left to right or top to bottom, and
+// any ring or opening that frames the view. Everything is
 // reported in the frame as the photo will be seen, upright however the phone is held. The stream
 // continuation, frame timing, tilt, hold, and everything remembered between frames are confined to queue.
 final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOutputSampleBufferDelegate {
@@ -15,6 +16,7 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     private var facing: Subject.Facing?
     private var isSymmetrical = false
     private var horizon = Steady<CGFloat>(), meetingPoint = Steady<CGPoint>(), axis = Steady<CGFloat>()
+    private var mirrorLine = Steady<CGFloat>(), ring = Steady<SceneLayout.Ring>(), opening = Steady<CGRect>()
 
     // Reports each look at the frame.
     func subjects() -> AsyncStream<Sighting> {
@@ -36,11 +38,17 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         let hold = turns
         var sighting = look(at: frame, tilt: tilt)
         // A new hold is a new frame, so what was read in the old one doesn't carry over.
-        if turns != hold { (horizon, meetingPoint, axis) = (Steady(), Steady(), Steady()) }
+        if turns != hold {
+            (horizon, meetingPoint, axis) = (Steady(), Steady(), Steady())
+            (mirrorLine, ring, opening) = (Steady(), Steady(), Steady())
+        }
         // A scene reading has to hold still over a few frames before it moves the guide.
         sighting.scene.horizon = horizon.update(sighting.scene.horizon, within: 0.06) { abs($0 - $1) }
         sighting.scene.axis = axis.update(sighting.scene.axis, within: 0.06) { abs($0 - $1) }
         sighting.scene.meetingPoint = meetingPoint.update(sighting.scene.meetingPoint, within: 0.1) { hypot($0.x - $1.x, $0.y - $1.y) }
+        sighting.scene.mirrorLine = mirrorLine.update(sighting.scene.mirrorLine, within: 0.06) { abs($0 - $1) }
+        sighting.scene.ring = ring.update(sighting.scene.ring, within: 0.1) { hypot($0.center.x - $1.center.x, $0.center.y - $1.center.y) }
+        sighting.scene.opening = opening.update(sighting.scene.opening, within: 0.1) { hypot($0.midX - $1.midX, $0.midY - $1.midY) }
         continuation.yield(sighting)
     }
 
@@ -78,7 +86,8 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         // Counted as symmetrical from a score of 0.55, until it drops below 0.45.
         isSymmetrical = reading.symmetry >= (isSymmetrical ? 0.45 : 0.55)
         return SceneLayout(horizon: reading.horizon.map { CGFloat($0) }, meetingPoint: reading.meetingPoint,
-                           axis: isSymmetrical ? CGFloat(reading.axis) : nil)
+                           axis: isSymmetrical ? CGFloat(reading.axis) : nil, mirrorLine: reading.mirrorLine.map { CGFloat($0) },
+                           ring: reading.ring, opening: reading.opening)
     }
 
     // Vision reports results with a bottom-left origin. Each request runs on its own, so one failing

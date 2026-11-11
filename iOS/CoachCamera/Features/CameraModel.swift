@@ -30,6 +30,9 @@ final class CameraModel {
     }
     // The composition's lines for the viewfinder, turned toward where the subject is aimed.
     private(set) var lines: CompositionLines?
+    // The name of the rule the guide is following, shown on the viewfinder so the move it asks for
+    // makes sense: "Rule of thirds", "Vanishing point", "Frame within a frame".
+    private(set) var style: String?
     private(set) var guide: FramingGuide?
     // While there's a subject: the one next move, and how close the shot is to lined up, from 0 to 1.
     private(set) var hint: FramingHint?
@@ -117,10 +120,11 @@ final class CameraModel {
         clearGuide()
     }
 
-    // A subject is placed by the composition. Without one, the scene's own lines are: where leading
-    // lines meet, the horizon, or the line a symmetrical scene mirrors about. Leading lines that run
-    // on past an object are the picture, so their meeting point is placed and not the object; when
-    // they run to the object, or there's a person, the subject is what's placed.
+    // A subject is placed by the composition. Without one, something of the scene's own is: where
+    // leading lines meet, a ring, an opening that frames the view, the horizon, or the line a
+    // symmetrical scene mirrors about. Two things take over from an object that isn't a person.
+    // Leading lines that run on past it are the picture, so their meeting point is placed; when they
+    // run to the object, the object is. And a ring around the object is placed, which frames it.
     private func show(_ seen: Sighting) {
         sighting = seen
         if seen.turns != turns {
@@ -128,11 +132,15 @@ final class CameraModel {
             restart()
             turns = seen.turns
         }
-        var isPassedBy = false
-        if let subject = seen.subject, subject.people == 0, let meetingPoint = seen.scene.meetingPoint {
-            isPassedBy = !subject.box.contains(meetingPoint)
+        var sceneLeads = false
+        if let subject = seen.subject, subject.people == 0 {
+            if let meetingPoint = seen.scene.meetingPoint {
+                sceneLeads = !subject.box.contains(meetingPoint)
+            } else if let ring = seen.scene.ring {
+                sceneLeads = square(around: ring).contains(CGPoint(x: subject.box.midX, y: subject.box.midY))
+            }
         }
-        if let subject = seen.subject, !isPassedBy {
+        if let subject = seen.subject, !sceneLeads {
             show(subject, in: seen.scene)
         } else if !show(seen.scene) {
             missed()
@@ -143,6 +151,15 @@ final class CameraModel {
     private func begin(_ kind: FramingGuide.Kind) {
         missedFrames = 0
         if let guide, guide.kind != kind { restart() }
+    }
+
+    // The square around a ring, whose radius is a share of the frame's width.
+    private func square(around ring: SceneLayout.Ring) -> CGRect {
+        CGRect(x: ring.center.x - ring.radius, y: ring.center.y - ring.radius * aspect, width: ring.radius * 2, height: ring.radius * 2 * aspect)
+    }
+
+    private func name(_ rule: String?) {
+        if rule != style { style = rule }
     }
 
     private func restart() {
@@ -169,6 +186,7 @@ final class CameraModel {
                 aim = CGPoint(x: across, y: line)
                 area = moved
                 updateLines()
+                name(composition.ruleName)
                 place(FramingGuide(subject: box, suggested: moved))
                 return
             }
@@ -178,6 +196,9 @@ final class CameraModel {
                                       belongsInMiddle: seen.people > 1 || scene.axis != nil, keeping: area)
         area = chosen
         updateLines()
+        // In the middle, the rule is symmetry when the scene mirrors and plain centering otherwise.
+        // Off-center, someone turned to one side is there for the room in front of them.
+        name(chosen == Composition.centered ? (scene.axis != nil ? "Symmetry" : "Centered") : seen.facing != nil ? "Lead room" : composition.ruleName)
         let eyeLine = composition.eyeLine(aspect: aspect)
         // Running off the bottom means within 3% of it, held until there's 7% to spare.
         isCutOff = face != nil && FramingGuide.latch(isCutOff, Double(1 - box.maxY), on: 0.03, off: 0.07)
@@ -192,26 +213,49 @@ final class CameraModel {
         }
     }
 
-    // False when the scene has nothing to place.
+    // False when the scene has nothing to place. What's placed, in order: where leading lines meet, a
+    // ring, an opening, then the scene's lines.
     private func show(_ scene: SceneLayout) -> Bool {
-        let x = scene.meetingPoint?.x ?? scene.axis, y = scene.meetingPoint?.y ?? scene.horizon
-        guard x != nil || y != nil else { return false }
-        let kind: FramingGuide.Kind = x == nil ? .horizon : y == nil ? .axis : .point
+        let onLines = composition.stops(aspect: aspect, withMiddle: false), middle: [CGFloat] = [0.5]
+        let kind: FramingGuide.Kind, seen: CGRect, across: [CGFloat], down: [CGFloat], rule: String
+        if let point = scene.meetingPoint {
+            (kind, rule) = (.point, "Vanishing point")
+            seen = CGRect(x: point.x - 0.07, y: point.y - 0.07 * aspect, width: 0.14, height: 0.14 * aspect)
+            // A meeting point may sit in the middle in Auto, and belongs there in a symmetrical scene.
+            across = composition != .auto ? onLines : scene.axis != nil ? middle : onLines + middle
+            down = onLines
+        } else if let ring = scene.ring {
+            // A ring or an opening surrounds the picture, so Auto puts it in the middle.
+            (kind, rule, seen) = (.ring, "Circular", square(around: ring))
+            across = composition == .auto ? middle : onLines
+            down = across
+        } else if let opening = scene.opening {
+            (kind, rule, seen) = (.opening, "Frame within a frame", opening)
+            across = composition == .auto ? middle : onLines
+            down = across
+        } else {
+            let x = scene.axis, y = scene.mirrorLine ?? scene.horizon
+            guard x != nil || y != nil else { return false }
+            kind = x == nil ? .horizon : y == nil ? .axis : .point
+            rule = scene.mirrorLine != nil ? "Reflection" : x != nil ? "Symmetry" : "Horizon"
+            // A band across the frame for a level line, an upright one for an axis, a square for both.
+            let size = CGSize(width: kind == .horizon ? 1 : kind == .axis ? 0.02 : 0.14,
+                              height: kind == .axis ? 1 : kind == .horizon ? 0.02 : 0.14 * aspect)
+            seen = CGRect(x: (x ?? 0.5) - size.width / 2, y: (y ?? 0.5) - size.height / 2, width: size.width, height: size.height)
+            // A symmetrical scene belongs in the middle in Auto, and so does a reflection's waterline.
+            // The horizon never splits the frame in half unless Center is chosen.
+            across = composition == .auto ? middle : onLines
+            down = composition == .auto && scene.mirrorLine != nil ? middle : onLines
+        }
         begin(kind)
-        // A band across the frame for the horizon, an upright one for an axis, and a square for a point.
-        let size = CGSize(width: kind == .horizon ? 1 : kind == .axis ? 0.02 : 0.14,
-                          height: kind == .axis ? 1 : kind == .horizon ? 0.02 : 0.14 * aspect)
-        let seen = CGRect(x: (x ?? 0.5) - size.width / 2, y: (y ?? 0.5) - size.height / 2, width: size.width, height: size.height)
         let box = guide.map { $0.subject.interpolated(to: seen, by: 0.4) } ?? seen
-        // Across, a symmetrical scene belongs in the middle in Auto, and a meeting point may sit there
-        // too. Down, the horizon never splits the frame in half unless Center is chosen.
-        let across = composition == .auto && scene.axis != nil ? [0.5] : composition.stops(aspect: aspect, withMiddle: composition == .auto)
-        let next = CGPoint(x: x == nil ? 0.5 : Composition.nearest(across, to: box.midX, keeping: aim?.x),
-                           y: y == nil ? 0.5 : Composition.nearest(composition.stops(aspect: aspect, withMiddle: false), to: box.midY, keeping: aim?.y))
+        let next = CGPoint(x: kind == .horizon ? 0.5 : Composition.nearest(across, to: box.midX, keeping: aim?.x),
+                           y: kind == .axis ? 0.5 : Composition.nearest(down, to: box.midY, keeping: aim?.y))
         aim = next
-        let chosen = CGRect(x: next.x - size.width / 2, y: next.y - size.height / 2, width: size.width, height: size.height)
+        let chosen = CGRect(x: next.x - box.width / 2, y: next.y - box.height / 2, width: box.width, height: box.height)
         area = chosen
         updateLines()
+        name(rule)
         place(FramingGuide(subject: box, suggested: chosen, kind: kind))
         return true
     }
@@ -239,6 +283,7 @@ final class CameraModel {
 
     private func clearGuide() {
         guide = nil
+        name(nil)
         sighting = nil
         subject = nil
         (area, aim) = (nil, nil)

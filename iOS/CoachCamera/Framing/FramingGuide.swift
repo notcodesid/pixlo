@@ -17,9 +17,17 @@ struct Subject: Sendable, Equatable {
 // What the frame holds besides a subject, as shares of the frame from its top-left corner, the way the
 // photo will be seen.
 struct SceneLayout: Sendable, Equatable {
+    // A circle that shows nearly all the way round. The radius is a share of the frame's width.
+    struct Ring: Sendable, Equatable {
+        var center: CGPoint
+        var radius: CGFloat
+    }
     var horizon: CGFloat? // The height of the horizon, or of another line that crosses the whole frame under open sky.
     var meetingPoint: CGPoint? // Where leading lines, like rails or the two sides of a pier, run together.
     var axis: CGFloat? // The upright line a symmetrical frame mirrors about.
+    var mirrorLine: CGFloat? // The level line a reflection mirrors about: the waterline.
+    var ring: Ring? // A wheel, a round window, a cup seen from above.
+    var opening: CGRect? // A bright view with a dark surround, as through a window or a doorway.
 }
 
 // One look at the frame: the subject, if there is one, and the scene around it. turns is how the phone
@@ -46,6 +54,17 @@ enum Composition: String, CaseIterable {
         case .spiral: "Spiral"
         case .triangles: "Diagonal"
         case .center: "Center"
+        }
+    }
+
+    // The rule its lines stand for, named on the viewfinder while the guide follows it.
+    var ruleName: String {
+        switch self {
+        case .auto, .thirds: "Rule of thirds"
+        case .golden: "Golden ratio"
+        case .spiral: "Golden spiral"
+        case .triangles: "Golden triangles"
+        case .center: "Centered"
         }
     }
 
@@ -154,10 +173,11 @@ enum CompositionLines: Equatable {
 // Where the main subject should sit: inside a suggested area when there is one, otherwise centered
 // and filling most of the frame without touching its edges.
 struct FramingGuide: Equatable {
-    // What's being placed: a subject, or with no subject one of the scene's own lines. A horizon is a
+    // What's being placed: a subject, or with no subject something of the scene's own. A horizon is a
     // level band the width of the frame, an axis an upright one its height, and a point a small square.
+    // A ring is the square around a circle, and an opening the bounds of a framed view.
     enum Kind {
-        case subject, horizon, axis, point
+        case subject, horizon, axis, point, ring, opening
 
         // On a screen held on its side, the horizon runs up the screen and an axis across it.
         func onScreen(turns: Int) -> Kind {
