@@ -75,10 +75,13 @@ enum SceneAnalyzer {
         var meetingPoint: CGPoint? // As shares of the frame, from its top-left corner.
         var axis = 0.5 // Where the frame mirrors best, as a share of its width, and how well, up to 1.
         var symmetry = 0.0
+        var mirrorLine: Double? // The level line a reflection mirrors about, as a share of the frame's height.
+        var ring: SceneLayout.Ring?
+        var opening: CGRect? // As shares of the frame, from its top-left corner.
     }
 
-    // slope is how many rows a level line drops per column, from the phone's tilt. Nil skips the horizon
-    // and the meeting point, which only mean something while the phone is held upright.
+    // slope is how many rows a level line drops per column, from the phone's tilt. Nil skips the horizon,
+    // the meeting point and the mirror line, which only mean something while the phone is held upright.
     static func read(_ grid: SceneGrid, slope: Double?) -> Reading {
         let w = grid.width, h = grid.height
         // How sharply brightness changes at each cell, across and down (Sobel), and the size of that change.
@@ -98,11 +101,23 @@ enum SceneAnalyzer {
         }
         var reading = Reading()
         (reading.axis, reading.symmetry) = symmetry(edges, width: w, height: h)
+        reading.ring = ring(across: across, down: down, edges: edges, width: w, height: h)
+        reading.opening = opening(grid)
         if let slope {
             reading.horizon = horizon(grid, edges: edges, slope: slope)
             reading.meetingPoint = meetingPoint(across: across, down: down, edges: edges, width: w, height: h)
+            // A waterline only runs along the rows while the phone is close to level.
+            if abs(slope) < 0.1 { reading.mirrorLine = mirrorLine(grid) }
         }
         return reading
+    }
+
+    // The value below which this share of the values fall.
+    private static func percentile(_ values: [Double], _ share: Double) -> Double {
+        let sorted = values.sorted()
+        let position = share * Double(sorted.count - 1)
+        let lower = Int(position)
+        return sorted[lower] + (sorted[min(lower + 1, sorted.count - 1)] - sorted[lower]) * (position - Double(lower))
     }
 
     // The horizon is the line where the frame's rows change the most, the same way across nearly the whole
@@ -234,10 +249,7 @@ enum SceneAnalyzer {
     // arrive from both sides in at least two directions, and meet in the upper two thirds of the frame.
     private static func meetingPoint(across: [Double], down: [Double], edges: [Double], width w: Int, height h: Int) -> CGPoint? {
         // Strong means in the top fifth of the frame, and never less than 60.
-        let sorted = edges.sorted()
-        let position = 0.8 * Double(sorted.count - 1)
-        let lower = Int(position), fraction = position - Double(lower)
-        let threshold = max(60, sorted[lower] + (sorted[min(lower + 1, sorted.count - 1)] - sorted[lower]) * fraction)
+        let threshold = max(60, percentile(edges, 0.8))
         var slanted: [Edge] = []
         for y in 0..<h {
             for x in 0..<w where edges[y * w + x] >= threshold {
@@ -336,5 +348,220 @@ enum SceneAnalyzer {
         // Edges that meet low in the frame, like a laptop's sides seen from above, lead nowhere.
         guard x >= 0.05 * Double(w), x <= 0.95 * Double(w), y >= 0.05 * Double(h), y <= 0.69 * Double(h) else { return nil }
         return CGPoint(x: x / Double(w), y: y / Double(h))
+    }
+
+    // A reflection mirrors the scene about a level line, the waterline. Brightness and color are
+    // compared above and below each candidate line, on a grid half as fine so ripples matter less, and
+    // with whatever is the same along a whole row or column taken out, so only shapes count. Only a
+    // clean mirror passes: most reflections are too blurred or broken to tell apart from chance, and a
+    // subject that's alike top and bottom, like a cup seen from above, passes too.
+    private static func mirrorLine(_ grid: SceneGrid) -> Double? {
+        let w = grid.width / 2, h = grid.height / 2
+        var shapes: [[Double]] = []
+        var detail = 0.0
+        for (plane, weight) in [(grid.luma, 1.0), (grid.blue, 1.5), (grid.red, 1.5)] {
+            var cells = [Double](repeating: 0, count: w * h)
+            var rows = [Double](repeating: 0, count: h), columns = [Double](repeating: 0, count: w), all = 0.0
+            for y in 0..<h {
+                for x in 0..<w {
+                    let i = 2 * y * grid.width + 2 * x
+                    let value = weight * (plane[i] + plane[i + 1] + plane[i + grid.width] + plane[i + grid.width + 1]) / 4
+                    cells[y * w + x] = value
+                    rows[y] += value / Double(w)
+                    columns[x] += value / Double(h)
+                    all += value / Double(w * h)
+                }
+            }
+            var size = 0.0
+            for y in 0..<h {
+                for x in 0..<w {
+                    cells[y * w + x] += all - rows[y] - columns[x]
+                    size += abs(cells[y * w + x])
+                }
+            }
+            detail += size / Double(w * h) / 3
+            shapes.append(cells)
+        }
+        guard detail >= 8 else { return nil }
+        var best = (score: 0.0, line: 0.5)
+        // Lines at whole and half rows: twice the line's position runs from 60% to 140% of the height.
+        for twice in Int(0.6 * Double(h))...Int(1.4 * Double(h)) {
+            let reach = min(twice / 2, h - (twice + 1) / 2)
+            // The row either side of the line is skipped: a line always looks like itself.
+            guard Double(reach - 1) >= Double(h) * 0.22 else { continue }
+            var both = 0.0, aboveOnly = 0.0, belowOnly = 0.0
+            for cells in shapes {
+                for k in 0..<(reach - 1) {
+                    let above = (twice / 2 - 2 - k) * w, below = ((twice + 1) / 2 + 1 + k) * w
+                    for x in 0..<w {
+                        both += cells[above + x] * cells[below + x]
+                        aboveOnly += cells[above + x] * cells[above + x]
+                        belowOnly += cells[below + x] * cells[below + x]
+                    }
+                }
+            }
+            let scale = (aboveOnly * belowOnly).squareRoot()
+            guard scale >= 1e-6 else { continue }
+            if both / scale > best.score { best = (both / scale, Double(twice) / 2 / Double(h)) }
+        }
+        return best.score >= 0.65 && best.line >= 0.35 && best.line <= 0.65 ? best.line : nil
+    }
+
+    // A ring is a circle that shows nearly all the way round, like a wheel, a round window, or a cup
+    // seen from above. Every strong edge votes for the middles of the circles it could lie on, which
+    // are along the direction brightness changes in. Around the busiest spot, the radius is taken
+    // whose edges, facing that middle, cover the most of the circle. It counts when they cover at
+    // least 22 of 24 equal slices with 140 cells or more, at a radius of 18% of the short side or
+    // more, inside the frame.
+    private static func ring(across: [Double], down: [Double], edges: [Double], width w: Int, height h: Int) -> SceneLayout.Ring? {
+        let short = min(w, h)
+        let threshold = max(60, percentile(edges, 0.8))
+        var xs: [Double] = [], ys: [Double] = [], ux: [Double] = [], uy: [Double] = []
+        for y in 0..<h {
+            for x in 0..<w where edges[y * w + x] >= threshold {
+                xs.append(Double(x))
+                ys.append(Double(y))
+                ux.append(across[y * w + x] / edges[y * w + x])
+                uy.append(down[y * w + x] / edges[y * w + x])
+            }
+        }
+        guard xs.count >= 60 else { return nil }
+        let radii = Int(0.14 * Double(short))...Int(0.5 * Double(short))
+        var votes = [Double](repeating: 0, count: w * h)
+        for radius in radii {
+            for sign in [1.0, -1.0] {
+                for i in xs.indices {
+                    let x = Int((xs[i] + sign * Double(radius) * ux[i] + 0.5).rounded(.down))
+                    let y = Int((ys[i] + sign * Double(radius) * uy[i] + 0.5).rounded(.down))
+                    if x >= 0, x < w, y >= 0, y < h { votes[y * w + x] += 1 }
+                }
+            }
+        }
+        // Each spot takes in its neighbors, so near misses add up.
+        var peak = (votes: -1.0, x: 0, y: 0)
+        for y in 0..<h {
+            for x in 0..<w {
+                var sum = 0.0
+                for dy in -1...1 {
+                    for dx in -1...1 where y + dy >= 0 && y + dy < h && x + dx >= 0 && x + dx < w { sum += votes[(y + dy) * w + x + dx] }
+                }
+                if sum > peak.votes { peak = (sum, x, y) }
+            }
+        }
+        var best: (covered: Int, count: Int, x: Double, y: Double, radius: Double)?
+        for y in max(peak.y - 1, 0)...min(peak.y + 1, h - 1) {
+            for x in max(peak.x - 1, 0)...min(peak.x + 1, w - 1) {
+                // The edges that face this middle: how far out each is, and which slice of the circle it's in.
+                var distances: [Double] = [], slices: [UInt32] = []
+                for i in xs.indices {
+                    let dx = xs[i] - Double(x), dy = ys[i] - Double(y)
+                    let distance = (dx * dx + dy * dy).squareRoot()
+                    guard abs(dx * ux[i] + dy * uy[i]) / max(distance, 1e-6) >= 0.9 else { continue }
+                    distances.append(distance)
+                    slices.append(1 << UInt32(min(Int((atan2(dy, dx) + .pi) / (2 * .pi) * 24), 23)))
+                }
+                for radius in radii {
+                    var covered: UInt32 = 0, count = 0
+                    for i in distances.indices where abs(distances[i] - Double(radius)) <= 1.5 {
+                        covered |= slices[i]
+                        count += 1
+                    }
+                    if best == nil || (covered.nonzeroBitCount, count) > (best!.covered, best!.count) {
+                        best = (covered.nonzeroBitCount, count, Double(x) + 0.5, Double(y) + 0.5, Double(radius))
+                    }
+                }
+            }
+        }
+        guard let best, best.covered >= 22, best.count >= 140, best.radius >= 0.18 * Double(short) else { return nil }
+        guard best.x - best.radius >= -0.05 * Double(w), best.x + best.radius <= 1.05 * Double(w),
+              best.y - best.radius >= -0.05 * Double(h), best.y + best.radius <= 1.05 * Double(h) else { return nil }
+        return SceneLayout.Ring(center: CGPoint(x: best.x / Double(w), y: best.y / Double(h)), radius: CGFloat(best.radius / Double(w)))
+    }
+
+    // An opening is a bright view with a dark surround on at least three sides of the frame, like the
+    // view through a window, a doorway, or a gap between trees. The frame is split into bright and
+    // dark halfway between its darker and brighter fifths, and the opening is the largest bright patch:
+    // between 8% and 65% of the frame, and reaching no more than one of its edges. A bright thing on a
+    // dark background passes too, which is why the guide only places an opening when there's no subject.
+    private static func opening(_ grid: SceneGrid) -> CGRect? {
+        let w = grid.width, h = grid.height, short = min(w, h)
+        let low = percentile(grid.luma, 0.2), high = percentile(grid.luma, 0.8)
+        guard high - low >= 60 else { return nil }
+        let bright = grid.luma.map { $0 >= (low + high) / 2 }
+        // How bright each edge of the frame is, in a band 8% of the short side deep.
+        let band = max(2, Int(0.08 * Double(short) + 0.5))
+        var darkSides = 0
+        for side in 0..<4 {
+            var lit = 0, total = 0
+            for y in 0..<h {
+                for x in 0..<w {
+                    let isInBand = side == 0 ? y < band : side == 1 ? y >= h - band : side == 2 ? x < band : x >= w - band
+                    guard isInBand else { continue }
+                    total += 1
+                    if bright[y * w + x] { lit += 1 }
+                }
+            }
+            if Double(lit) <= 0.25 * Double(total) { darkSides += 1 }
+        }
+        guard darkSides >= 3 else { return nil }
+
+        // The bright cells reached from a cell through cells of mask.
+        func patch(through mask: [Bool], from start: Int, seen: inout [Bool]) -> [Int] {
+            var stack = [start], cells: [Int] = []
+            seen[start] = true
+            while let cell = stack.popLast() {
+                if bright[cell] { cells.append(cell) }
+                let x = cell % w, y = cell / w
+                for (nx, ny) in [(x, y + 1), (x, y - 1), (x + 1, y), (x - 1, y)] where nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    let next = ny * w + nx
+                    if mask[next], !seen[next] {
+                        seen[next] = true
+                        stack.append(next)
+                    }
+                }
+            }
+            return cells
+        }
+        // A patch's bounds, and how many of the frame's edges they reach.
+        func bounds(_ cells: [Int]) -> (left: Int, right: Int, top: Int, bottom: Int, edges: Int) {
+            var left = w, right = 0, top = h, bottom = 0
+            for cell in cells {
+                left = min(left, cell % w)
+                right = max(right, cell % w + 1)
+                top = min(top, cell / w)
+                bottom = max(bottom, cell / w + 1)
+            }
+            let edges = [left <= 1, right >= w - 1, top <= 1, bottom >= h - 1].filter { $0 }.count
+            return (left, right, top, bottom, edges)
+        }
+
+        var seen = [Bool](repeating: false, count: w * h)
+        var largest: (start: Int, cells: [Int])?
+        for cell in 0..<(w * h) where bright[cell] && !seen[cell] {
+            let cells = patch(through: bright, from: cell, seen: &seen)
+            if cells.count > largest?.cells.count ?? 0 { largest = (cell, cells) }
+        }
+        guard let largest else { return nil }
+        var box = bounds(largest.cells)
+        let share = Double(largest.cells.count) / Double(w * h)
+        guard box.edges <= 1, share >= 0.08, share <= 0.65 else { return nil }
+        // The bars across a window are a cell or two wide. Growing the bright cells by two joins its
+        // panes, and the joined patch is the opening unless it reaches more of the frame's edges.
+        var grown = bright
+        for _ in 0..<2 {
+            let before = grown
+            for y in 0..<h {
+                for x in 0..<w where !before[y * w + x] {
+                    let touches = (y > 0 && before[(y - 1) * w + x]) || (y < h - 1 && before[(y + 1) * w + x])
+                        || (x > 0 && before[y * w + x - 1]) || (x < w - 1 && before[y * w + x + 1])
+                    if touches { grown[y * w + x] = true }
+                }
+            }
+        }
+        var fresh = [Bool](repeating: false, count: w * h)
+        let joined = bounds(patch(through: grown, from: largest.start, seen: &fresh))
+        if joined.edges <= 1 { box = joined }
+        return CGRect(x: Double(box.left) / Double(w), y: Double(box.top) / Double(h),
+                      width: Double(box.right - box.left) / Double(w), height: Double(box.bottom - box.top) / Double(h))
     }
 }

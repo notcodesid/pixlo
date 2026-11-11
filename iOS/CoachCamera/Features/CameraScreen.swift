@@ -91,6 +91,7 @@ struct CameraScreen: View {
                     CompositionOverlay(model: model, showsGrid: showsGrid)
                     FramingOverlay(model: model)
                     if !model.ready { CameraPlaceholder() }
+                    StyleLabel(model: model)
                     if let focusPoint { FocusMark().position(focusPoint) }
                 }
                 .allowsHitTesting(false)
@@ -390,9 +391,9 @@ private struct LevelOverlay: View {
 }
 
 // Where the thing being placed is, in orange until it's there, and where it should sit, in white and
-// then green. A subject has an outline and corner marks. The horizon is a line across the frame with
-// a tick at each side to bring it to, and a scene's axis the same turned upright. The point leading
-// lines meet at is a small circle with corner marks.
+// then green. A subject or an opening has an outline and corner marks. The horizon is a line across
+// the frame with a tick at each side to bring it to, and a scene's axis the same turned upright. The
+// point leading lines meet at is a small circle with corner marks, and a ring is drawn as its circle.
 private struct GuideMarks: View {
     let kind: FramingGuide.Kind
     let subject: CGRect
@@ -405,11 +406,12 @@ private struct GuideMarks: View {
         let aimColor = isAligned ? Color.green : .white
         ZStack {
             switch kind {
-            case .subject, .point:
+            case .subject, .point, .ring, .opening:
                 if !isAligned {
-                    if kind == .point {
+                    if kind == .point || kind == .ring {
+                        // A small circle for a point, and the ring itself for a ring.
                         DoodleCircle(seed: 5, inset: 1).stroke(.orange, style: now)
-                            .frame(width: 30, height: 30)
+                            .frame(width: kind == .ring ? subject.width : 30, height: kind == .ring ? subject.height : 30)
                             .position(x: subject.midX, y: subject.midY)
                     } else {
                         DoodleRect(seed: 4).stroke(.orange, style: now)
@@ -467,6 +469,30 @@ private struct LevelIndicator: View {
                     .rotationEffect(.radians(-tilt))
             }
         }
+    }
+}
+
+// Names the rule the guide is following, at the top of the viewfinder, so the move it asks for makes
+// sense to someone who doesn't know the rules. Reads the model itself so a change redraws only this.
+private struct StyleLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: CameraModel
+
+    var body: some View {
+        VStack {
+            if let style = model.style {
+                Text(style)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .transition(.opacity)
+                    .accessibilityLabel("Composition: \(style)")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 10)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.style)
     }
 }
 

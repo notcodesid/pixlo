@@ -25,8 +25,11 @@ The scene is read by `SceneAnalyzer` from the frame shrunk to square cells of br
 - **Horizon:** the line where rows change the most, the same way across at least 80% of the width (95% for a faint one), with open sky above: smoother than what's below, and brighter or blue. The line is tested at the phone's lean from its hold, which is how a level line in the world crosses the frame. A table edge or the foot of a wall can pass for one.
 - **Meeting point:** where leading lines, like rails or the two sides of a pier, run together. Strong slanted edges vote along their own lines; the busiest spot is refined to the point nearest the lines passing it, and counts only when those lines are at least 30% of the frame's slanted edges, arrive from both sides in two or more directions, and meet in the upper 69% of the frame. Lines along the ground run to the horizon; edges that meet low in the frame, like a laptop's sides seen from above, lead nowhere.
 - **Symmetry:** how alike the two sides are about an upright line near the middle, comparing softened edges. A score of 0.55 counts as symmetrical, until it drops below 0.45.
+- **Mirror line:** the level line a reflection mirrors about, the waterline. Brightness and color are compared above and below each line between 30% and 70% of the height, on a grid half as fine and with whatever is the same along a whole row or column taken out. It counts at a score of 0.65 with the line between 35% and 65%. Only a clean mirror passes, and so does a subject that's alike top and bottom, like a cup seen from above.
+- **Ring:** a circle that shows nearly all the way round, like a wheel or a round window. Strong edges vote for the middles of the circles they could lie on; around the busiest spot, the radius is taken whose edges cover the most of the circle. It counts when they cover 22 of 24 equal slices with 140 cells or more, at a radius of at least 18% of the short side.
+- **Opening:** a bright view with a dark surround on at least three sides of the frame, like the view through a window or between trees. It's the largest bright patch, between 8% and 65% of the frame and reaching no more than one of its edges; the panes of a barred window are joined. A bright thing on a dark background passes too.
 
-The scene is read only within 20° of level for the hold; held flat, only symmetry is. Each reading has to hold in about the same place for three looks before it's reported, and survives three missed ones.
+The scene is read only within 20° of level for the hold, and the mirror line within about 6°. Held flat, as over a table, the horizon, the meeting point and the mirror line are skipped. Each reading has to hold in about the same place for three looks before it's reported, and survives three missed ones.
 
 ### Where things go
 
@@ -46,7 +49,16 @@ Two things in the scene change how an object, as opposed to a person, is placed:
 - **A horizon behind a small object:** an island or a boat is a point of interest in a landscape. The horizon goes on the nearest of the composition's lines and the object across onto one, at the size it is, with no closer or back hint. If that would push the object out of the frame, the object is placed on its own.
 - **Leading lines that run on past it:** when the meeting point lies outside the object's box, the lines are the picture, so the meeting point is placed and not the object. When they run to the object, the object is placed.
 
-With no subject, the scene's own lines are placed, each on the nearest of the composition's two lines: the horizon down the frame (never in the middle, unless Center is chosen), the axis of a symmetrical scene across it (in the middle in Auto and Center), and the meeting point both ways (Auto allows the middle across). These guides have no size to correct.
+With no subject, something of the scene's own is placed, at the size it is. In order:
+
+- **Where leading lines meet:** on the nearest of the composition's lines both ways. Auto allows the middle across.
+- **A ring:** in the middle in Auto, which is the circular composition; otherwise on the composition's lines.
+- **An opening:** the same, which is a frame within a frame.
+- **The scene's lines:** the axis of a symmetrical scene across the frame, in the middle in Auto. A reflection's mirror line down the frame, also in the middle in Auto. The horizon down the frame on the nearest of the composition's lines, never in the middle unless Center is chosen.
+
+A ring also takes over from an object, though not a person, whose middle lies inside it: the ring is what frames the object. An opening never takes over from a subject, since a bright subject on a dark background looks like one.
+
+The viewfinder names the rule the guide is following, at the top: Rule of thirds, Golden ratio, Golden spiral, Golden triangles, Centered, Symmetry, Lead room, Vanishing point, Circular, Frame within a frame, Reflection, or Horizon. In Auto that says which rule was picked.
 
 The guide scores two parts: the offset from the target's center (within 7% of the frame counts as on target) and the size difference (within 30%). Each part counts as right once its score drops below 1 and stays right until it passes 1.6, so the guide doesn't flicker at the edge. After about half a second with nothing to place, the guide clears.
 
@@ -63,6 +75,12 @@ The simulator can't create the inference context for Vision's saliency model, ev
 The scene thresholds were set on 194 varied photos labelled by eye, in 3:4 and again cropped to 4:3, then the Swift code was run on the same photos on a Mac. Upright, the horizon was found in the right place on 26, in the wrong place on 1, and on 6 photos without one, each of which had a subject. The meeting point was found on 4 rail and pier photos in each shape and on no others. Facing was checked on portraits of people turned each way and their mirror images: right on all 22 clear ones, never the wrong way.
 
 The holds were checked by turning each photo the way the screen would show it with the phone held each way up. Both sideways holds read the same horizon on all 194 wide photos, and the tracker found the same faces, facing the same way, as Vision does in the upright photo, on 25 portraits in all four holds.
+
+The mirror line, the ring and the opening were set on 593 more photos, 409 upright and 184 wide, and the Swift code agrees with the reference on them: the same 8 mirror lines, the same rings plus one more real one, and 17 of the 19 openings.
+
+- **Mirror line:** of 17 photos with a reflection, only the 2 cleanest were found. The other 6 found were scenes alike top and bottom, such as a cup from above and a tunnel.
+- **Ring:** 10 found, all real circles but one, a head, where the person is placed and not the ring.
+- **Opening:** 17 found. About 12 are framed views; the rest are bright things on a dark background, where a subject is normally found and the opening ignored.
 
 None of this has been checked on live camera frames. Which way the motion sensor reports a sideways hold, and so which of the two sideways holds a phone is in, can only be confirmed on a phone.
 
