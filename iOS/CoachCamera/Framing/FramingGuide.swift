@@ -12,9 +12,6 @@ struct Subject: Sendable, Equatable {
     // How many people the box holds: none for an object, and more than one for a group, whose face is
     // the box around all their faces.
     var people = 0
-    // How open their eyes are, by whoever has them least open, as EyeCheck measures it. Nil for an
-    // object, or when the faces are too small to tell.
-    var eyes: CGFloat?
 }
 
 // What the frame holds besides a subject, as shares of the frame from its top-left corner, the way the

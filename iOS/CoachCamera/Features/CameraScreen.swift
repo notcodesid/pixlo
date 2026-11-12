@@ -4,7 +4,6 @@ struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = CameraModel()
     @State private var showsGrid = false
-    @State private var showsHandoff = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
     @State private var focusPoint: CGPoint?
 
@@ -19,9 +18,8 @@ struct CameraScreen: View {
                 ZStack {
                     LevelOverlay(model: model)
                     HStack {
-                        CompositionButton(model: model)
+                        compositionButton
                         Spacer()
-                        handoffButton
                         gridButton
                     }
                 }
@@ -36,21 +34,15 @@ struct CameraScreen: View {
         .task(id: scenePhase) {
             switch scenePhase {
             case .active:
-                // "Take my photo" runs ARKit's camera, which the main camera can't run alongside.
-                if !model.ready, !showsHandoff { await model.start() }
+                if !model.ready { await model.start() }
             case .background: model.stop()
             default: break
             }
         }
-        // Like the system camera, the screen stays on while a viewfinder runs.
-        .onChange(of: model.ready || showsHandoff, initial: true) { _, isOn in UIApplication.shared.isIdleTimerDisabled = isOn }
+        // Like the system camera, the screen stays on while the viewfinder runs.
+        .onChange(of: model.ready, initial: true) { _, ready in UIApplication.shared.isIdleTimerDisabled = ready }
         .task { await model.trackSubjects() }
         .task { await model.trackInterruptions() }
-        // "Take my photo" rests the camera itself when it opens. The camera comes back on when it closes.
-        .fullScreenCover(isPresented: $showsHandoff) { HandoffScreen(camera: model) }
-        .onChange(of: showsHandoff) { _, isShown in
-            if !isShown { Task { await model.start() } }
-        }
         .task(id: focusPoint) {
             guard focusPoint != nil else { return }
             try? await Task.sleep(for: .seconds(1.5))
@@ -125,21 +117,22 @@ struct CameraScreen: View {
         .accessibilityIdentifier("viewfinder")
     }
 
-    // Opens "Take my photo": frame the shot, hand the phone over, and the other person is guided back to it.
-    private var handoffButton: some View {
-        Button { showsHandoff = true } label: {
-            Image(systemName: "person.crop.rectangle")
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(.white.opacity(model.ready ? 0.8 : 0.3))
+    // Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like
+    // the system camera's active settings.
+    private var compositionButton: some View {
+        Button { model.composition = model.composition.next } label: {
+            Text(model.composition.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
                 .shadow(color: .black.opacity(0.5), radius: 2)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // It needs the camera as much as the main screen does.
-        .disabled(!model.ready || model.isInterrupted)
-        .accessibilityLabel("Take my photo")
-        .accessibilityIdentifier("handoffButton")
+        .accessibilityLabel("Composition")
+        .accessibilityValue(model.composition.title)
+        .accessibilityIdentifier("compositionButton")
     }
 
     private var gridButton: some View {
@@ -217,28 +210,6 @@ struct CameraScreen: View {
 
     private var canCapture: Bool {
         model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
-    }
-}
-
-// Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like the
-// system camera's active settings.
-struct CompositionButton: View {
-    let model: CameraModel
-
-    var body: some View {
-        Button { model.composition = model.composition.next } label: {
-            Text(model.composition.title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
-                .shadow(color: .black.opacity(0.5), radius: 2)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Composition")
-        .accessibilityValue(model.composition.title)
-        .accessibilityIdentifier("compositionButton")
     }
 }
 
@@ -332,7 +303,7 @@ private struct ShutterRing: View {
 // The one next move, above the shutter: an arrow to point the phone toward the subject, arrows out
 // or in to move closer or step back, a turn to straighten, then a check. Reads the model itself so
 // its frequent updates redraw only the hint.
-struct HintView: View {
+private struct HintView: View {
     let model: CameraModel
 
     var body: some View {
@@ -392,7 +363,7 @@ private struct ShutterPressStyle: ButtonStyle {
 }
 
 // Reads the model itself so subject updates redraw only this overlay.
-struct FramingOverlay: View {
+private struct FramingOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: CameraModel
 
@@ -412,7 +383,7 @@ struct FramingOverlay: View {
 }
 
 // Reads the model itself so the 30 Hz level updates redraw only the level line.
-struct LevelOverlay: View {
+private struct LevelOverlay: View {
     let model: CameraModel
 
     var body: some View {
@@ -510,7 +481,7 @@ private struct LevelIndicator: View {
 
 // Names the rule the guide is following, at the top of the viewfinder, so the move it asks for makes
 // sense to someone who doesn't know the rules. Reads the model itself so a change redraws only this.
-struct StyleLabel: View {
+private struct StyleLabel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: CameraModel
 
@@ -546,7 +517,7 @@ private struct FocusMark: View {
 
 // The lines of the composition the guide is aiming for. Reads the model itself so a change of
 // lines redraws only this overlay.
-struct CompositionOverlay: View {
+private struct CompositionOverlay: View {
     let model: CameraModel
     let showsGrid: Bool
 

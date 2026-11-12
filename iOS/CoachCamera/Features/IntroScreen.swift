@@ -2,7 +2,7 @@ import AVFoundation
 import Photos
 import SwiftUI
 
-// Shown once, before the camera: what Pixlo does, in five pages drawn like the app icon, blue crayon
+// Shown once, before the camera: what Pixlo does, in four pages drawn like the app icon, blue crayon
 // on white paper. The small cameras on the pages are dark like the real screen and use its colors, so
 // what's taught here is what's seen there. The last page asks for the camera and for Photos, so
 // neither prompt gets in the way of the first shot.
@@ -92,14 +92,13 @@ private enum Intro {
 }
 
 private enum IntroPage: Int, CaseIterable {
-    case welcome, guide, compositions, handoff, permissions
+    case welcome, guide, compositions, permissions
 
     var title: String {
         switch self {
         case .welcome: "Pixlo"
         case .guide: "Line it up"
         case .compositions: "Choose a composition"
-        case .handoff: "Hand the phone over"
         case .permissions: "Two things to allow"
         }
     }
@@ -109,7 +108,6 @@ private enum IntroPage: Int, CaseIterable {
         case .welcome: "A camera that helps you frame the shot. It shows where your subject looks best, and tells you when it's lined up."
         case .guide: "The orange box is your subject. The corners are where it looks best. Point the phone the way the arrow shows until the corners turn green."
         case .compositions: "Tap Auto at the top to switch between rule of thirds, golden ratio, golden spiral, diagonals and centered. Pixlo also places horizons, leading lines, symmetry and reflections."
-        case .handoff: "Want to be in the photo? Tap the person button, frame the shot and tap Set. Whoever holds the phone is guided back to your framing, and the photo takes itself."
         case .permissions: "The camera, to take photos, and Photos, to save them. Pixlo doesn't send your photos anywhere."
         }
     }
@@ -126,7 +124,6 @@ private struct IntroPageView: View {
                 case .welcome: Image("Logo").resizable().scaledToFit().frame(maxWidth: 330)
                 case .guide: GuideDrawing(isCurrent: isCurrent)
                 case .compositions: CompositionDrawing(isCurrent: isCurrent)
-                case .handoff: HandoffDrawing(isCurrent: isCurrent)
                 case .permissions: PermissionDrawing().scaleEffect(1.25)
                 }
             }
@@ -293,33 +290,6 @@ private struct CompositionDrawing: View {
                 withAnimation(.easeInOut(duration: 0.4)) { shown = (shown + 1) % names.count }
             }
         }
-    }
-}
-
-// The hand-off: the shot as it was framed, faint, and the picture now, off to one side until the phone
-// is moved back.
-private struct HandoffDrawing: View {
-    let isCurrent: Bool
-    @State private var isMatched = false
-
-    var body: some View {
-        // Held too far right, the phone shows everything further left than it was framed.
-        SmallCamera(hint: isMatched ? "checkmark" : "arrow.left", isLinedUp: isMatched) { size in
-            let framed = CGRect(x: 0.42, y: 0.28, width: 0.28, height: 0.54)
-            DoodlePerson(seed: 3).stroke(.white.opacity(0.3), style: Intro.line).padding(7)
-                .placed(in: framed, of: size)
-            DoodlePerson(seed: 1).stroke(.white.opacity(0.9), style: Intro.line).padding(7)
-                .placed(in: framed, of: size)
-                .offset(x: isMatched ? 0 : -0.22 * size.width)
-            Text(isMatched ? "Hold still" : "Move the phone 35 cm left")
-                .font(.system(size: size.width * 0.065, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, size.width * 0.05)
-                .padding(.vertical, size.width * 0.02)
-                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
-                .position(x: size.width / 2, y: size.height * 0.09)
-        }
-        .modifier(Loop(isCurrent: isCurrent, rest: 1.6, hold: 2, isOn: $isMatched))
     }
 }
 

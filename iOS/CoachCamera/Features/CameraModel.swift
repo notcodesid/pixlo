@@ -1,4 +1,3 @@
-import CoreVideo
 import Observation
 import Foundation
 
@@ -68,8 +67,6 @@ final class CameraModel {
     private var aim: CGPoint?
     private var isTall = false
     private var isCutOff = false
-    // How many looks at the frame there have been, to tell a new one from the last.
-    @ObservationIgnored private var looks = 0
 
     func start() async {
         do {
@@ -81,14 +78,9 @@ final class CameraModel {
             ready = true
             error = nil
             isCameraDenied = false
-            watchLevel()
+            level.start { [weak self] tilt in self?.updateLevel(tilt) }
         } catch is CancellationError { }
         catch { report(error) }
-    }
-
-    // Starts following the phone's tilt, unless it already is.
-    func watchLevel() {
-        level.start { [weak self] tilt in self?.updateLevel(tilt) }
     }
 
     private func report(_ error: Error) {
@@ -153,7 +145,6 @@ final class CameraModel {
     // run to the object, the object is. And a ring around the object is placed, which frames it.
     private func show(_ seen: Sighting) {
         sighting = seen
-        looks += 1
         if seen.turns != turns {
             // Turning the phone on its side changes the frame, so the guide starts over in the new one.
             restart()
@@ -363,68 +354,5 @@ final class CameraModel {
         try await photos.save(data)
         pendingPhoto = nil
         message = "Saved to Photos"
-    }
-}
-
-// "Take my photo" frames the shot through ARKit's camera, which is how it knows where the phone is,
-// and ARKit's camera can't run beside this one. So this camera rests while the shot is framed and the
-// phone handed over, with the level and the guide still going on the frames ARKit's camera hands
-// across, and comes on only for the photo, which is then as good as any other the app takes.
-extension CameraModel {
-    func rest() async {
-        ready = false
-        await camera.rest()
-        clearGuide()
-        watchLevel()
-    }
-
-    #if !targetEnvironment(simulator)
-    // A frame from ARKit's camera, on its side as the sensor holds it, for the guide to follow.
-    func study(sideways frame: CVPixelBuffer) { camera.study(sideways: frame) }
-    #endif
-
-    // Takes the photo with nobody watching the screen. The camera comes on at 1×, the view the shot was
-    // framed in, and settles. Then up to three photos are taken, each once a look at the frame shows no
-    // closed eyes, until one has everyone's eyes open. That one is handed back, or else the best of
-    // the three, unsaved. onRetake is called before each further photo.
-    func bestPhoto(onRetake: () -> Void) async throws -> Data {
-        lens = try await camera.startWide()
-        await camera.settle()
-        var best: (photo: Data, eyes: EyeCheck.Reading?)?
-        for attempt in 1...3 {
-            if attempt > 1 { onRetake() }
-            await waitOutBlink()
-            let photo: Data
-            do { photo = try await camera.capture() } catch {
-                // A retake that fails still leaves the photo already taken.
-                if let best { return best.photo }
-                throw error
-            }
-            let eyes = await Task.detached { EyeCheck.read(photo) }.value
-            if let eyes, let last = best?.eyes, !eyes.isBetter(than: last) { continue }
-            best = (photo, eyes)
-            // Nobody whose eyes can be read counts as nobody blinking.
-            if (eyes?.blinking ?? 0) == 0 { break }
-        }
-        guard let best else { throw CameraService.CameraError.captureFailed }
-        return best.photo
-    }
-
-    // Waits for a new look at the frame that doesn't show closed eyes. A blink gets a second to pass.
-    // The first look gets two to arrive: it also says the camera is running, which ARKit letting go of
-    // the lens can hold up for a moment. Eyes too small to read count as open, since the finished
-    // photo is checked at full size anyway.
-    private func waitOutBlink() async {
-        let before = looks, start = Date()
-        var firstLook: Date?
-        while !Task.isCancelled {
-            let now = Date()
-            if looks > before {
-                if (sighting?.subject?.eyes ?? 1) >= EyeCheck.closed { return }
-                firstLook = firstLook ?? now
-            }
-            if now.timeIntervalSince(firstLook ?? start) >= (firstLook == nil ? 2 : 1) { return }
-            try? await Task.sleep(for: .milliseconds(30))
-        }
     }
 }
