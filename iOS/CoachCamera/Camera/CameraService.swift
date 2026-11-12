@@ -25,6 +25,9 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     private var zoomScale = 1.0
     private var zoomLevel = 1.0
     private var configured = false
+    // Whether the camera is meant to be on, so it can be put back on after the system stops it.
+    private var wantsRunning = false
+    private var interruption: AsyncStream<Bool>.Continuation?
     private var pending: CheckedContinuation<Data, Error>?
     // Whether a frame from another camera is still being studied, so they're never queued up.
     private let isStudying = OSAllocatedUnfairLock(initialState: false)
@@ -49,6 +52,7 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
             queue.async {
                 do {
                     if !self.configured { try self.configure() }
+                    self.wantsRunning = true
                     if !self.session.isRunning { self.session.startRunning() }
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -76,8 +80,25 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         try use(.back)
         configured = true
         // After a tap to focus, a changed scene hands focus back to the camera, centered.
-        NotificationCenter.default.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.queue.async { self?.setFocus(CGPoint(x: 0.5, y: 0.5), locked: false) }
+        }
+        // Something else can take the camera for a while, like a call. The session carries on by itself
+        // afterwards; the screen is told meanwhile.
+        center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.interruption?.yield(true) }
+        }
+        center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.interruption?.yield(false) }
+        }
+        // The system restarting its media services stops the session for good, so it's started again.
+        center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] notice in
+            guard (notice.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset else { return }
+            self?.queue.async {
+                guard let self, self.wantsRunning, !self.session.isRunning else { return }
+                self.session.startRunning()
+            }
         }
     }
 
@@ -232,8 +253,18 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     func subjects() -> AsyncStream<Sighting> { tracker.subjects() }
     func level(_ tilt: Double?) { tracker.level(tilt) }
 
+    // Reports true when something else takes the camera, and false when it's back.
+    func interruptions() -> AsyncStream<Bool> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            queue.async { self.interruption = continuation }
+        }
+    }
+
     func stop() {
-        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+        queue.async {
+            self.wantsRunning = false
+            if self.session.isRunning { self.session.stopRunning() }
+        }
     }
 
     // "Take my photo" frames the shot through ARKit's camera, which can't run beside this one, and
@@ -242,6 +273,7 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     func rest() async {
         await withCheckedContinuation { continuation in
             queue.async {
+                self.wantsRunning = false
                 if self.session.isRunning { self.session.stopRunning() }
                 continuation.resume()
             }
@@ -271,6 +303,7 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
                 do {
                     if !self.configured { try self.configure() }
                     if self.input?.device.position != .back { try self.use(.back) } else { self.setZoom(1, animated: false) }
+                    self.wantsRunning = true
                     if !self.session.isRunning { self.session.startRunning() }
                     continuation.resume(returning: self.lensInfo)
                 } catch { continuation.resume(throwing: error) }

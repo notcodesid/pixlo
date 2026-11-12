@@ -49,6 +49,10 @@ final class CameraModel {
     var error: String?
     // Whether the error is a permission the person can grant in Settings.
     private(set) var errorIsPermission = false
+    // The camera isn't allowed, which the viewfinder says, with the way to Settings.
+    private(set) var isCameraDenied = false
+    // Something else has the camera for now, like a call.
+    private(set) var isInterrupted = false
     var pendingPhoto: Data?
     private let photos = PhotoService()
     private let level = LevelMonitor()
@@ -69,11 +73,14 @@ final class CameraModel {
 
     func start() async {
         do {
+            // If something still has the camera, it says so again once the camera is started.
+            isInterrupted = false
             try await camera.start()
             guard !Task.isCancelled else { camera.stop(); return }
             lens = await camera.lens()
             ready = true
             error = nil
+            isCameraDenied = false
             watchLevel()
         } catch is CancellationError { }
         catch { report(error) }
@@ -85,8 +92,12 @@ final class CameraModel {
     }
 
     private func report(_ error: Error) {
+        if (error as? CameraService.CameraError) == .permission {
+            isCameraDenied = true
+            return
+        }
         self.error = error.localizedDescription
-        errorIsPermission = (error as? CameraService.CameraError) == .permission || (error as? PhotoService.PhotoError) == .permission
+        errorIsPermission = (error as? PhotoService.PhotoError) == .permission
     }
 
     func stop() {
@@ -94,6 +105,13 @@ final class CameraModel {
         camera.stop()
         level.stop()
         clearGuide()
+    }
+
+    func trackInterruptions() async {
+        for await isInterrupted in camera.interruptions() {
+            guard !Task.isCancelled else { break }
+            self.isInterrupted = isInterrupted
+        }
     }
 
     // Follows the camera's looks at the frame while the screen is shown, smoothing out jitter.

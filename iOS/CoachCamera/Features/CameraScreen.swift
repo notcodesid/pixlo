@@ -45,6 +45,7 @@ struct CameraScreen: View {
         // Like the system camera, the screen stays on while a viewfinder runs.
         .onChange(of: model.ready || showsHandoff, initial: true) { _, isOn in UIApplication.shared.isIdleTimerDisabled = isOn }
         .task { await model.trackSubjects() }
+        .task { await model.trackInterruptions() }
         // "Take my photo" rests the camera itself when it opens. The camera comes back on when it closes.
         .fullScreenCover(isPresented: $showsHandoff) { HandoffScreen(camera: model) }
         .onChange(of: showsHandoff) { _, isShown in
@@ -98,11 +99,17 @@ struct CameraScreen: View {
                     if showsGrid { CompositionGrid() }
                     CompositionOverlay(model: model, showsGrid: showsGrid)
                     FramingOverlay(model: model)
-                    if !model.ready { CameraPlaceholder() }
+                    if !model.ready {
+                        if !model.isCameraDenied { CameraPlaceholder(text: "Opening camera…") }
+                    } else if model.isInterrupted {
+                        // The picture stands still while something else has the camera.
+                        CameraPlaceholder(text: "Camera paused").frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.55))
+                    }
                     StyleLabel(model: model)
                     if let focusPoint { FocusMark().position(focusPoint) }
                 }
                 .allowsHitTesting(false)
+                if model.isCameraDenied { CameraDenied() }
             }
             // Tap to focus and expose there, like the system camera.
             .contentShape(Rectangle())
@@ -123,12 +130,14 @@ struct CameraScreen: View {
         Button { showsHandoff = true } label: {
             Image(systemName: "person.crop.rectangle")
                 .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(.white.opacity(model.ready ? 0.8 : 0.3))
                 .shadow(color: .black.opacity(0.5), radius: 2)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        // It needs the camera as much as the main screen does.
+        .disabled(!model.ready || model.isInterrupted)
         .accessibilityLabel("Take my photo")
         .accessibilityIdentifier("handoffButton")
     }
@@ -207,7 +216,7 @@ struct CameraScreen: View {
     }
 
     private var canCapture: Bool {
-        model.ready && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
+        model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
     }
 }
 
@@ -632,13 +641,45 @@ private struct CompositionGrid: View {
 }
 
 private struct CameraPlaceholder: View {
+    let text: String
+
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "camera").font(.system(size: 28, weight: .light))
-            Text("Opening camera…").font(.subheadline)
+            Text(text).font(.subheadline)
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// In place of the picture when the camera isn't allowed: what's wrong and the way to put it right.
+private struct CameraDenied: View {
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera").font(.system(size: 28, weight: .light))
+            Text("Pixlo needs the camera").font(.headline)
+            Text("Allow camera access in Settings to take photos.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                Text("Open Settings")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 44)
+                    .background { DoodleRect(seed: 7).stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 6)
+            .accessibilityIdentifier("openSettingsButton")
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.07))
     }
 }
 

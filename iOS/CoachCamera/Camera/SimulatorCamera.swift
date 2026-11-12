@@ -22,6 +22,8 @@ final class SimulatorCamera {
     func focus(at point: CGPoint) {}
     // There are no motion sensors to report a tilt, and no scene to read with it.
     func level(_ tilt: Double?) {}
+    // Nothing else can take the sample photo away.
+    func interruptions() -> AsyncStream<Bool> { AsyncStream { _ in } }
 
     func capture() async throws -> Data {
         guard let jpeg = Self.jpeg else { throw CameraService.CameraError.captureFailed }
