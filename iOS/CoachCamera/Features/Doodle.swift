@@ -80,6 +80,27 @@ struct DoodleLine: Shape {
     }
 }
 
+// A stick figure: a round head, a body, and arms and legs out a little.
+struct DoodlePerson: Shape {
+    var seed = 0.0
+
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y)
+        }
+        let head = min(rect.width * 0.46, rect.height * 0.27)
+        var path = DoodleCircle(seed: seed).path(in: CGRect(x: rect.midX - head / 2, y: rect.minY, width: head, height: head))
+        let neck = CGPoint(x: rect.midX, y: rect.minY + head), hip = point(0.5, 0.64)
+        let shoulders = CGPoint(x: rect.midX, y: neck.y + rect.height * 0.07)
+        path.addDoodleLine(from: neck, to: hip, seed: seed + 1)
+        path.addDoodleLine(from: shoulders, to: point(0.08, 0.5), seed: seed + 2)
+        path.addDoodleLine(from: shoulders, to: point(0.92, 0.5), seed: seed + 3)
+        path.addDoodleLine(from: hip, to: point(0.16, 1), seed: seed + 4)
+        path.addDoodleLine(from: hip, to: point(0.84, 1), seed: seed + 5)
+        return path
+    }
+}
+
 // The grid button's #: two leaning uprights and two crossbars.
 struct DoodleHash: Shape {
     func path(in rect: CGRect) -> Path {

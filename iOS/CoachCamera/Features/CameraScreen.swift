@@ -4,6 +4,7 @@ struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = CameraModel()
     @State private var showsGrid = false
+    @State private var showsHandoff = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
     @State private var focusPoint: CGPoint?
 
@@ -18,8 +19,9 @@ struct CameraScreen: View {
                 ZStack {
                     LevelOverlay(model: model)
                     HStack {
-                        compositionButton
+                        CompositionButton(model: model)
                         Spacer()
+                        handoffButton
                         gridButton
                     }
                 }
@@ -34,14 +36,21 @@ struct CameraScreen: View {
         .task(id: scenePhase) {
             switch scenePhase {
             case .active:
-                if !model.ready { await model.start() }
+                // "Take my photo" runs ARKit's camera, which the main camera can't run alongside.
+                if !model.ready, !showsHandoff { await model.start() }
             case .background: model.stop()
             default: break
             }
         }
-        // Like the system camera, the screen stays on while the viewfinder runs.
-        .onChange(of: model.ready, initial: true) { _, ready in UIApplication.shared.isIdleTimerDisabled = ready }
+        // Like the system camera, the screen stays on while a viewfinder runs.
+        .onChange(of: model.ready || showsHandoff, initial: true) { _, isOn in UIApplication.shared.isIdleTimerDisabled = isOn }
         .task { await model.trackSubjects() }
+        .task { await model.trackInterruptions() }
+        // "Take my photo" rests the camera itself when it opens. The camera comes back on when it closes.
+        .fullScreenCover(isPresented: $showsHandoff) { HandoffScreen(camera: model) }
+        .onChange(of: showsHandoff) { _, isShown in
+            if !isShown { Task { await model.start() } }
+        }
         .task(id: focusPoint) {
             guard focusPoint != nil else { return }
             try? await Task.sleep(for: .seconds(1.5))
@@ -90,11 +99,17 @@ struct CameraScreen: View {
                     if showsGrid { CompositionGrid() }
                     CompositionOverlay(model: model, showsGrid: showsGrid)
                     FramingOverlay(model: model)
-                    if !model.ready { CameraPlaceholder() }
+                    if !model.ready {
+                        if !model.isCameraDenied { CameraPlaceholder(text: "Opening camera…") }
+                    } else if model.isInterrupted {
+                        // The picture stands still while something else has the camera.
+                        CameraPlaceholder(text: "Camera paused").frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.55))
+                    }
                     StyleLabel(model: model)
                     if let focusPoint { FocusMark().position(focusPoint) }
                 }
                 .allowsHitTesting(false)
+                if model.isCameraDenied { CameraDenied() }
             }
             // Tap to focus and expose there, like the system camera.
             .contentShape(Rectangle())
@@ -110,22 +125,21 @@ struct CameraScreen: View {
         .accessibilityIdentifier("viewfinder")
     }
 
-    // Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like
-    // the system camera's active settings.
-    private var compositionButton: some View {
-        Button { model.composition = model.composition.next } label: {
-            Text(model.composition.title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
+    // Opens "Take my photo": frame the shot, hand the phone over, and the other person is guided back to it.
+    private var handoffButton: some View {
+        Button { showsHandoff = true } label: {
+            Image(systemName: "person.crop.rectangle")
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(.white.opacity(model.ready ? 0.8 : 0.3))
                 .shadow(color: .black.opacity(0.5), radius: 2)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Composition")
-        .accessibilityValue(model.composition.title)
-        .accessibilityIdentifier("compositionButton")
+        // It needs the camera as much as the main screen does.
+        .disabled(!model.ready || model.isInterrupted)
+        .accessibilityLabel("Take my photo")
+        .accessibilityIdentifier("handoffButton")
     }
 
     private var gridButton: some View {
@@ -202,7 +216,29 @@ struct CameraScreen: View {
     }
 
     private var canCapture: Bool {
-        model.ready && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
+        model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
+    }
+}
+
+// Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like the
+// system camera's active settings.
+struct CompositionButton: View {
+    let model: CameraModel
+
+    var body: some View {
+        Button { model.composition = model.composition.next } label: {
+            Text(model.composition.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Composition")
+        .accessibilityValue(model.composition.title)
+        .accessibilityIdentifier("compositionButton")
     }
 }
 
@@ -296,7 +332,7 @@ private struct ShutterRing: View {
 // The one next move, above the shutter: an arrow to point the phone toward the subject, arrows out
 // or in to move closer or step back, a turn to straighten, then a check. Reads the model itself so
 // its frequent updates redraw only the hint.
-private struct HintView: View {
+struct HintView: View {
     let model: CameraModel
 
     var body: some View {
@@ -356,7 +392,7 @@ private struct ShutterPressStyle: ButtonStyle {
 }
 
 // Reads the model itself so subject updates redraw only this overlay.
-private struct FramingOverlay: View {
+struct FramingOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: CameraModel
 
@@ -376,7 +412,7 @@ private struct FramingOverlay: View {
 }
 
 // Reads the model itself so the 30 Hz level updates redraw only the level line.
-private struct LevelOverlay: View {
+struct LevelOverlay: View {
     let model: CameraModel
 
     var body: some View {
@@ -474,7 +510,7 @@ private struct LevelIndicator: View {
 
 // Names the rule the guide is following, at the top of the viewfinder, so the move it asks for makes
 // sense to someone who doesn't know the rules. Reads the model itself so a change redraws only this.
-private struct StyleLabel: View {
+struct StyleLabel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: CameraModel
 
@@ -510,7 +546,7 @@ private struct FocusMark: View {
 
 // The lines of the composition the guide is aiming for. Reads the model itself so a change of
 // lines redraws only this overlay.
-private struct CompositionOverlay: View {
+struct CompositionOverlay: View {
     let model: CameraModel
     let showsGrid: Bool
 
@@ -529,7 +565,7 @@ private struct CompositionOverlay: View {
 }
 
 // The frame's diagonal, with a line from each other corner meeting it at a right angle.
-private struct GoldenTriangles: Shape {
+struct GoldenTriangles: Shape {
     let falling: Bool
 
     func path(in rect: CGRect) -> Path {
@@ -549,7 +585,7 @@ private struct GoldenTriangles: Shape {
 }
 
 // A golden spiral stretched to the frame, winding into the given corner's quarter, where the subject goes.
-private struct GoldenSpiral: Shape {
+struct GoldenSpiral: Shape {
     let left: Bool
     let top: Bool
 
@@ -605,13 +641,45 @@ private struct CompositionGrid: View {
 }
 
 private struct CameraPlaceholder: View {
+    let text: String
+
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "camera").font(.system(size: 28, weight: .light))
-            Text("Opening camera…").font(.subheadline)
+            Text(text).font(.subheadline)
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// In place of the picture when the camera isn't allowed: what's wrong and the way to put it right.
+private struct CameraDenied: View {
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera").font(.system(size: 28, weight: .light))
+            Text("Pixlo needs the camera").font(.headline)
+            Text("Allow camera access in Settings to take photos.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                Text("Open Settings")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 44)
+                    .background { DoodleRect(seed: 7).stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 6)
+            .accessibilityIdentifier("openSettingsButton")
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.07))
     }
 }
 

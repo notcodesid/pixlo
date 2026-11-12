@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import os
 
 // What the current camera offers: its zoom levels as the system camera labels them (0.5 is the ultra
 // wide), the one in use, and whether there's another camera to flip to.
@@ -24,7 +25,12 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     private var zoomScale = 1.0
     private var zoomLevel = 1.0
     private var configured = false
+    // Whether the camera is meant to be on, so it can be put back on after the system stops it.
+    private var wantsRunning = false
+    private var interruption: AsyncStream<Bool>.Continuation?
     private var pending: CheckedContinuation<Data, Error>?
+    // Whether a frame from another camera is still being studied, so they're never queued up.
+    private let isStudying = OSAllocatedUnfairLock(initialState: false)
 
     enum CameraError: LocalizedError {
         case permission, unavailable, captureFailed, busy
@@ -46,6 +52,7 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
             queue.async {
                 do {
                     if !self.configured { try self.configure() }
+                    self.wantsRunning = true
                     if !self.session.isRunning { self.session.startRunning() }
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -73,8 +80,25 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         try use(.back)
         configured = true
         // After a tap to focus, a changed scene hands focus back to the camera, centered.
-        NotificationCenter.default.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.queue.async { self?.setFocus(CGPoint(x: 0.5, y: 0.5), locked: false) }
+        }
+        // Something else can take the camera for a while, like a call. The session carries on by itself
+        // afterwards; the screen is told meanwhile.
+        center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.interruption?.yield(true) }
+        }
+        center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.interruption?.yield(false) }
+        }
+        // The system restarting its media services stops the session for good, so it's started again.
+        center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] notice in
+            guard (notice.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset else { return }
+            self?.queue.async {
+                guard let self, self.wantsRunning, !self.session.isRunning else { return }
+                self.session.startRunning()
+            }
         }
     }
 
@@ -229,8 +253,77 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     func subjects() -> AsyncStream<Sighting> { tracker.subjects() }
     func level(_ tilt: Double?) { tracker.level(tilt) }
 
+    // Reports true when something else takes the camera, and false when it's back.
+    func interruptions() -> AsyncStream<Bool> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            queue.async { self.interruption = continuation }
+        }
+    }
+
     func stop() {
-        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+        queue.async {
+            self.wantsRunning = false
+            if self.session.isRunning { self.session.stopRunning() }
+        }
+    }
+
+    // "Take my photo" frames the shot through ARKit's camera, which can't run beside this one, and
+    // comes back to this one for the photo itself. Resting stops the camera and returns once it's let
+    // go, so ARKit's can start.
+    func rest() async {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.wantsRunning = false
+                if self.session.isRunning { self.session.stopRunning() }
+                continuation.resume()
+            }
+        }
+    }
+
+    // Meanwhile the framing guide follows ARKit's frames, which come as the sensor holds them, on their
+    // side. A frame that arrives while the last one is still being studied is dropped.
+    func study(sideways frame: CVPixelBuffer) {
+        let isFree = isStudying.withLock { isBusy in
+            defer { isBusy = true }
+            return !isBusy
+        }
+        guard isFree else { return }
+        // From here on the frame is only read, and only on the tracker's queue.
+        nonisolated(unsafe) let frame = frame
+        tracker.queue.async {
+            self.tracker.read(sideways: frame)
+            self.isStudying.withLock { $0 = false }
+        }
+    }
+
+    // Starts the back camera at 1×, whatever was in use before: the view ARKit's camera showed.
+    func startWide() async throws -> CameraLens {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    if !self.configured { try self.configure() }
+                    if self.input?.device.position != .back { try self.use(.back) } else { self.setZoom(1, animated: false) }
+                    self.wantsRunning = true
+                    if !self.session.isRunning { self.session.startRunning() }
+                    continuation.resume(returning: self.lensInfo)
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    // Returns once the camera, just started, has found its focus, exposure and color, which takes it a
+    // few frames: after 0.3 seconds at the earliest and a second at the latest.
+    func settle() async {
+        for check in 1...20 {
+            try? await Task.sleep(for: .milliseconds(50))
+            let isSettled = await withCheckedContinuation { continuation in
+                queue.async {
+                    let device = self.input?.device
+                    continuation.resume(returning: device.map { !$0.isAdjustingFocus && !$0.isAdjustingExposure && !$0.isAdjustingWhiteBalance } ?? true)
+                }
+            }
+            if isSettled, check >= 6 { return }
+        }
     }
 
     func capture() async throws -> Data {
