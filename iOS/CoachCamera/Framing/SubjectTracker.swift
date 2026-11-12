@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Accelerate
 import Vision
 
 // Studies preview frames about ten times a second. It finds what the phone is pointed at: a person or
@@ -31,10 +32,46 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let frame = sampleBuffer.imageBuffer, let continuation else { return }
+        guard let frame = sampleBuffer.imageBuffer else { return }
         let time = sampleBuffer.presentationTimeStamp
         guard (time - lastFrame).seconds >= 0.1 else { return }
         lastFrame = time
+        read(frame)
+    }
+
+    // Studies a frame from another camera and reports it like one of this camera's own. ARKit's camera,
+    // which "Take my photo" frames through, hands frames over as the sensor holds them: on their side,
+    // with the picture's top along the left edge. Called on queue.
+    func read(sideways frame: CVPixelBuffer) {
+        if let upright = Self.turnedUpright(frame) { read(upright) }
+    }
+
+    // A quarter turn clockwise, plane by plane, so the brightness and color come through untouched.
+    static func turnedUpright(_ frame: CVPixelBuffer) -> CVPixelBuffer? {
+        let format = CVPixelBufferGetPixelFormatType(frame)
+        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange else { return nil }
+        var turned: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        CVPixelBufferCreate(nil, CVPixelBufferGetHeight(frame), CVPixelBufferGetWidth(frame), format, attributes, &turned)
+        guard let turned, CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(turned, []) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(turned, []) }
+        func plane(_ index: Int, of buffer: CVPixelBuffer) -> vImage_Buffer {
+            vImage_Buffer(data: CVPixelBufferGetBaseAddressOfPlane(buffer, index), height: vImagePixelCount(CVPixelBufferGetHeightOfPlane(buffer, index)),
+                          width: vImagePixelCount(CVPixelBufferGetWidthOfPlane(buffer, index)), rowBytes: CVPixelBufferGetBytesPerRowOfPlane(buffer, index))
+        }
+        // Brightness is one byte a pixel. Color is a pair of bytes a pixel, turned as one 16-bit value.
+        var (brightness, turnedBrightness, color, turnedColor) = (plane(0, of: frame), plane(0, of: turned), plane(1, of: frame), plane(1, of: turned))
+        let clockwise = UInt8(kRotate90DegreesClockwise)
+        guard vImageRotate90_Planar8(&brightness, &turnedBrightness, clockwise, 0, 0) == kvImageNoError,
+              vImageRotate90_Planar16U(&color, &turnedColor, clockwise, 0, 0) == kvImageNoError else { return nil }
+        return turned
+    }
+
+    // Looks at one upright frame and reports what it shows. Called on queue.
+    func read(_ frame: CVPixelBuffer) {
+        guard let continuation else { return }
         let hold = turns
         var sighting = look(at: frame, tilt: tilt)
         // A new hold is a new frame, so what was read in the old one doesn't carry over.
