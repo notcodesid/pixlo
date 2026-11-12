@@ -58,7 +58,10 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         let lean = settleHold(at: tilt)
         // Held a quarter turn clockwise, the screen's left edge is the photo's top, which is what .right says.
         let orientation: CGImagePropertyOrientation = [.up, .right, .down, .left][turns]
-        return Sighting(subject: subject(in: VNImageRequestHandler(cvPixelBuffer: frame, orientation: orientation)),
+        // The picture's size the way it's seen, which is on its side when the phone is.
+        let width = CGFloat(CVPixelBufferGetWidth(frame)), height = CGFloat(CVPixelBufferGetHeight(frame))
+        let size = turns % 2 == 1 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        return Sighting(subject: subject(in: VNImageRequestHandler(cvPixelBuffer: frame, orientation: orientation), size: size),
                         scene: scene(in: frame, lean: lean), turns: turns)
     }
 
@@ -92,7 +95,7 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
 
     // Vision reports results with a bottom-left origin. Each request runs on its own, so one failing
     // leaves the others' results.
-    private func subject(in handler: VNImageRequestHandler) -> Subject? {
+    private func subject(in handler: VNImageRequestHandler, size: CGSize) -> Subject? {
         let saliency = VNGenerateObjectnessBasedSaliencyImageRequest()
         let faces = VNDetectFaceLandmarksRequest()
         let people = VNDetectHumanRectanglesRequest()
@@ -118,7 +121,9 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         if group.count == 1 { updateFacing(nearest) } else { facing = nil }
         // A body can be reported past the frame's edge; what the frame shows of it ends there.
         let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-        return Subject(box: Self.upright(box.intersection(frame)), face: Self.upright(face.intersection(frame)), facing: facing, people: group.count)
+        // The eyes of whoever has them least open, so one person blinking shows.
+        let eyes = group.compactMap { EyeCheck.openness(of: $0, in: size) }.min()
+        return Subject(box: Self.upright(box.intersection(frame)), face: Self.upright(face.intersection(frame)), facing: facing, people: group.count, eyes: eyes)
     }
 
     // The person's whole figure as far as the frame shows it: the detected body around the face, else
