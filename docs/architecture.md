@@ -84,6 +84,10 @@ The mirror line, the ring and the opening were set on 593 more photos, 409 uprig
 
 None of this has been checked on live camera frames. Which way the motion sensor reports a sideways hold, and so which of the two sideways holds a phone is in, can only be confirmed on a phone.
 
+## Intro
+
+`IntroScreen` is shown once, before the camera, until it has been seen through or skipped (`hasSeenIntro` in user defaults). Five pages, drawn like the app icon in blue on white: what Pixlo is, how the guide works, the compositions, "Take my photo", and the two permissions. The small cameras on the pages are dark like the real screen and use its colors, and they move between their two states unless Reduce Motion is on. The last page asks for the camera and for adding to Photos, so neither prompt interrupts the first shot, least of all one taken by "Take my photo" with nobody at the screen.
+
 ## Hand-off ("Take my photo")
 
 The phone's owner frames a shot, walks into it, and hands the phone to someone else, who is guided back to where the shot was framed. It opens from the person button at the top of the camera, as its own screen (`HandoffScreen`).

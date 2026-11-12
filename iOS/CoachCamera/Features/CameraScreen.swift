@@ -565,7 +565,7 @@ struct CompositionOverlay: View {
 }
 
 // The frame's diagonal, with a line from each other corner meeting it at a right angle.
-private struct GoldenTriangles: Shape {
+struct GoldenTriangles: Shape {
     let falling: Bool
 
     func path(in rect: CGRect) -> Path {
@@ -585,7 +585,7 @@ private struct GoldenTriangles: Shape {
 }
 
 // A golden spiral stretched to the frame, winding into the given corner's quarter, where the subject goes.
-private struct GoldenSpiral: Shape {
+struct GoldenSpiral: Shape {
     let left: Bool
     let top: Bool
 
