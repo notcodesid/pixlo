@@ -6,14 +6,8 @@ import SwiftUI
 @MainActor
 final class SimulatorCamera {
 
-    // Each start reports the figure again, as the real camera's first frame does.
-    func start() async throws { look() }
+    func start() async throws {}
     func stop() {}
-    // "Take my photo" rests the camera while it frames and starts it for the photo. There's nothing to
-    // rest here, or to settle.
-    func rest() async {}
-    func startWide() async throws -> CameraLens { CameraLens() }
-    func settle() async {}
     // The sample photo has no lenses to zoom between and no front camera, so those buttons stay hidden.
     func lens() async -> CameraLens { CameraLens() }
     func zoom(to level: Double) async -> CameraLens { CameraLens() }
@@ -33,18 +27,10 @@ final class SimulatorCamera {
     // The simulator can't run Vision's saliency model, so this reports the drawn figure the way
     // SubjectTracker reports a person: its bounds and its head, as shares of the 1200 × 1600 sample photo.
     func subjects() -> AsyncStream<Sighting> {
-        AsyncStream { continuation in
-            self.continuation = continuation
-            continuation.yield(Sighting(subject: Self.figure))
-        }
+        let figure = Subject(box: CGRect(x: 464.0 / 1200, y: 690.0 / 1600, width: 192.0 / 1200, height: 730.0 / 1600),
+                             face: CGRect(x: 502.0 / 1200, y: 690.0 / 1600, width: 116.0 / 1200, height: 116.0 / 1600), people: 1)
+        return AsyncStream { $0.yield(Sighting(subject: figure)) }
     }
-
-    // Reports the figure again, as each new frame makes the real camera do.
-    func look() { continuation?.yield(Sighting(subject: Self.figure)) }
-
-    private var continuation: AsyncStream<Sighting>.Continuation?
-    private static let figure = Subject(box: CGRect(x: 464.0 / 1200, y: 690.0 / 1600, width: 192.0 / 1200, height: 730.0 / 1600),
-                                        face: CGRect(x: 502.0 / 1200, y: 690.0 / 1600, width: 116.0 / 1200, height: 116.0 / 1600), people: 1)
 
     static let photo: UIImage = {
         let format = UIGraphicsImageRendererFormat()

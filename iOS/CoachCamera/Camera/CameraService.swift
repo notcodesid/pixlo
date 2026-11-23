@@ -1,6 +1,5 @@
 @preconcurrency import AVFoundation
 import Foundation
-import os
 
 // What the current camera offers: its zoom levels as the system camera labels them (0.5 is the ultra
 // wide), the one in use, and whether there's another camera to flip to.
@@ -29,8 +28,6 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
     private var wantsRunning = false
     private var interruption: AsyncStream<Bool>.Continuation?
     private var pending: CheckedContinuation<Data, Error>?
-    // Whether a frame from another camera is still being studied, so they're never queued up.
-    private let isStudying = OSAllocatedUnfairLock(initialState: false)
 
     enum CameraError: LocalizedError {
         case permission, unavailable, captureFailed, busy
@@ -264,65 +261,6 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         queue.async {
             self.wantsRunning = false
             if self.session.isRunning { self.session.stopRunning() }
-        }
-    }
-
-    // "Take my photo" frames the shot through ARKit's camera, which can't run beside this one, and
-    // comes back to this one for the photo itself. Resting stops the camera and returns once it's let
-    // go, so ARKit's can start.
-    func rest() async {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                self.wantsRunning = false
-                if self.session.isRunning { self.session.stopRunning() }
-                continuation.resume()
-            }
-        }
-    }
-
-    // Meanwhile the framing guide follows ARKit's frames, which come as the sensor holds them, on their
-    // side. A frame that arrives while the last one is still being studied is dropped.
-    func study(sideways frame: CVPixelBuffer) {
-        let isFree = isStudying.withLock { isBusy in
-            defer { isBusy = true }
-            return !isBusy
-        }
-        guard isFree else { return }
-        // From here on the frame is only read, and only on the tracker's queue.
-        nonisolated(unsafe) let frame = frame
-        tracker.queue.async {
-            self.tracker.read(sideways: frame)
-            self.isStudying.withLock { $0 = false }
-        }
-    }
-
-    // Starts the back camera at 1×, whatever was in use before: the view ARKit's camera showed.
-    func startWide() async throws -> CameraLens {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                do {
-                    if !self.configured { try self.configure() }
-                    if self.input?.device.position != .back { try self.use(.back) } else { self.setZoom(1, animated: false) }
-                    self.wantsRunning = true
-                    if !self.session.isRunning { self.session.startRunning() }
-                    continuation.resume(returning: self.lensInfo)
-                } catch { continuation.resume(throwing: error) }
-            }
-        }
-    }
-
-    // Returns once the camera, just started, has found its focus, exposure and color, which takes it a
-    // few frames: after 0.3 seconds at the earliest and a second at the latest.
-    func settle() async {
-        for check in 1...20 {
-            try? await Task.sleep(for: .milliseconds(50))
-            let isSettled = await withCheckedContinuation { continuation in
-                queue.async {
-                    let device = self.input?.device
-                    continuation.resume(returning: device.map { !$0.isAdjustingFocus && !$0.isAdjustingExposure && !$0.isAdjustingWhiteBalance } ?? true)
-                }
-            }
-            if isSettled, check >= 6 { return }
         }
     }
 
