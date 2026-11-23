@@ -170,8 +170,7 @@ enum CompositionLines: Equatable {
     }
 }
 
-// Where the main subject should sit: inside a suggested area when there is one, otherwise centered
-// and filling most of the frame without touching its edges.
+// Where the main subject should sit within the suggested area.
 struct FramingGuide: Equatable {
     // What's being placed: a subject, or with no subject something of the scene's own. A horizon is a
     // level band the width of the frame, an axis an upright one its height, and a point a small square.
@@ -198,11 +197,10 @@ struct FramingGuide: Equatable {
     // With a face, the target also moves up or down to put the eyes on eyeLine. That applies in full to
     // a close portrait, where the face is 30% or more of the subject's height, and fades out by 15%: a
     // full-length person is placed by their whole figure, which leaves modest headroom.
-    init(subject: CGRect, suggested area: CGRect? = nil, face: CGRect? = nil, eyeLine: CGFloat = 1.0 / 3, kind: Kind = .subject) {
+    init(subject: CGRect, suggested area: CGRect, face: CGRect? = nil, eyeLine: CGFloat = 1.0 / 3, kind: Kind = .subject) {
         self.kind = kind
         self.subject = subject
         // Moving the phone changes the subject's position and size, not its shape, so fit its proportions into the area.
-        let area = area ?? Composition.centered
         let scale = min(area.width / max(subject.width, 0.01), area.height / max(subject.height, 0.01))
         let size = CGSize(width: subject.width * scale, height: subject.height * scale)
         var top = area.midY - size.height / 2
