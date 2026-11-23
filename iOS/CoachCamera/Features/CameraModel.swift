@@ -61,9 +61,9 @@ final class CameraModel {
     private var missedFrames = 0
     // Where the composition puts the subject, and whether the subject counts as tall, like a standing person.
     private var area: CGRect?
-    // The last look at the frame, and its subject as shown, smoothed.
+    // The last look at the frame, and the smoothed bounds shown for its subject.
     private var sighting: Sighting?
-    private var subject: Subject?
+    private var smoothedSubject: (box: CGRect, face: CGRect?)?
     // Where the scene's own line or point is aimed, when there's no subject.
     private var aim: CGPoint?
     private var isTall = false
@@ -190,15 +190,15 @@ final class CameraModel {
     }
 
     private func restart() {
-        (guide, subject, area, aim) = (nil, nil, nil, nil)
+        (guide, smoothedSubject, area, aim) = (nil, nil, nil, nil)
         (isTall, isCutOff, isCentered, isSized) = (false, false, false, false)
     }
 
     private func show(_ seen: Subject, in scene: SceneLayout) {
         begin(.subject)
-        let box = subject.map { $0.box.interpolated(to: seen.box, by: 0.4) } ?? seen.box
-        let face = seen.face.map { face in subject?.face.map { $0.interpolated(to: face, by: 0.4) } ?? face }
-        subject = Subject(box: box, face: face, facing: seen.facing, people: seen.people)
+        let box = smoothedSubject.map { $0.box.interpolated(to: seen.box, by: 0.4) } ?? seen.box
+        let face = seen.face.map { face in smoothedSubject?.face.map { $0.interpolated(to: face, by: 0.4) } ?? face }
+        smoothedSubject = (box, face)
         // A person is never shrunk onto a crossing point like a small object.
         isTall = face != nil || FramingGuide.latch(isTall, Double(box.width * aspect / max(box.height, 0.01)), on: 0.6, off: 0.75)
         if seen.people == 0, !isTall, let horizon = scene.horizon {
@@ -312,7 +312,7 @@ final class CameraModel {
         guide = nil
         name(nil)
         sighting = nil
-        subject = nil
+        smoothedSubject = nil
         (area, aim) = (nil, nil)
         (isTall, isCutOff) = (false, false)
         updateLines()
