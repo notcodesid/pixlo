@@ -49,17 +49,17 @@ struct CameraScreen: View {
             if !Task.isCancelled { focusPoint = nil }
         }
         .sensoryFeedback(.selection, trigger: focusPoint) { _, point in point != nil }
-        .task(id: model.message) {
-            guard let message = model.message else { return }
+        .task(id: model.showsSavedMessage) {
+            guard model.showsSavedMessage else { return }
             try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, model.message == message else { return }
-            model.message = nil
+            guard !Task.isCancelled, model.showsSavedMessage else { return }
+            model.showsSavedMessage = false
         }
         .sensoryFeedback(.selection, trigger: showsGrid)
         .sensoryFeedback(.selection, trigger: model.composition)
         .sensoryFeedback(.selection, trigger: model.lens.zoom)
         .sensoryFeedback(.impact(weight: .light), trigger: model.lens.isFront)
-        .sensoryFeedback(.success, trigger: model.message != nil) { _, isShown in isShown }
+        .sensoryFeedback(.success, trigger: model.showsSavedMessage) { _, isShown in isShown }
         .sensoryFeedback(.impact, trigger: model.isAligned) { _, isAligned in isAligned }
         .alert("Pixlo", isPresented: Binding(
             get: { model.error != nil },
@@ -177,7 +177,7 @@ struct CameraScreen: View {
                     .font(.subheadline.weight(.medium))
                     .buttonStyle(.borderless)
                     .disabled(model.activity != .idle)
-                } else if model.message != nil {
+                } else if model.showsSavedMessage {
                     Label("Saved", systemImage: "checkmark").font(.footnote)
                 }
             }
