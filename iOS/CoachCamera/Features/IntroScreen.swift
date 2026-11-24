@@ -149,7 +149,7 @@ private struct IntroPageView: View {
 private struct SmallCamera<Picture: View>: View {
     let hint: String
     var hintAngle = 0.0
-    var isLinedUp = false
+    let isLinedUp: Bool
     @ViewBuilder let picture: (CGSize) -> Picture
 
     var body: some View {
