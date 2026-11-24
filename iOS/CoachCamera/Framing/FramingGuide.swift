@@ -97,7 +97,7 @@ enum Composition: String, CaseIterable {
     // A person turned to one side gets lead room: only the places on the side they face away from, so
     // the space is in front of them. Auto then leaves the middle too. Auto keeps to the middle for
     // what belongs there: a group of people, or a scene that mirrors left to right.
-    func areas(isTall: Bool, aspect: CGFloat, facing: Subject.Facing? = nil, belongsInMiddle: Bool = false) -> [CGRect] {
+    private func areas(isTall: Bool, aspect: CGFloat, facing: Subject.Facing?, belongsInMiddle: Bool) -> [CGRect] {
         guard let inset = inset(aspect: aspect), !(self == .auto && belongsInMiddle) else { return [Self.centered] }
         let lines = [inset, 1 - inset]
         let columns = lines.map { CGRect(x: $0 - 0.25, y: 0.19, width: 0.5, height: 0.62) }
@@ -111,7 +111,7 @@ enum Composition: String, CaseIterable {
 
     // The area whose middle is nearest the subject's. The current one is kept until another is clearly
     // nearer, so the target doesn't jump between placements.
-    func area(for subject: CGRect, isTall: Bool, aspect: CGFloat, facing: Subject.Facing? = nil, belongsInMiddle: Bool = false,
+    func area(for subject: CGRect, isTall: Bool, aspect: CGFloat, facing: Subject.Facing?, belongsInMiddle: Bool,
               keeping current: CGRect?) -> CGRect {
         let areas = areas(isTall: isTall, aspect: aspect, facing: facing, belongsInMiddle: belongsInMiddle)
         func distance(_ area: CGRect) -> CGFloat { hypot((subject.midX - area.midX) * aspect, subject.midY - area.midY) }
