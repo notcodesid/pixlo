@@ -44,7 +44,7 @@ final class CameraModel {
     private(set) var isLevel = false
     // Lined up once the subject is on target and, whenever the phone can tell, it's held level.
     private(set) var isAligned = false
-    var message: String?
+    var showsSavedMessage = false
     var error: String?
     // Whether the error is a permission the person can grant in Settings.
     private(set) var errorIsPermission = false
@@ -332,7 +332,7 @@ final class CameraModel {
     func takePhoto() async {
         guard ready, activity == .idle else { return }
         activity = .saving
-        message = nil
+        showsSavedMessage = false
         defer { activity = .idle }
         do {
             // Saved exactly as the camera delivered it: no crop and no second compression.
@@ -353,6 +353,6 @@ final class CameraModel {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
         pendingPhoto = nil
-        message = "Saved to Photos"
+        showsSavedMessage = true
     }
 }
