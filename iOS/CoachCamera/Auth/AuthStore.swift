@@ -48,6 +48,7 @@ final class AuthStore {
         switch current.provider {
         case .apple:
             let state = await appleCredentialState(for: current.id)
+            guard user == current else { return }
             if state == .revoked {
                 signOut()
             }
@@ -56,6 +57,7 @@ final class AuthStore {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
             do {
                 let googleUser = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+                guard user == current else { return }
                 let refreshed = User(
                     id: googleUser.userID ?? current.id,
                     provider: .google,
@@ -66,6 +68,7 @@ final class AuthStore {
                     persist(refreshed)
                 }
             } catch {
+                guard user == current else { return }
                 if !isNetworkError(error) {
                     signOut()
                 }
