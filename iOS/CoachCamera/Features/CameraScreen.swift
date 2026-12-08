@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct CameraScreen: View {
+    let auth: AuthStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = CameraModel()
     @State private var showsGrid = false
+    @State private var showsAccount = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
     @State private var focusPoint: CGPoint?
 
@@ -20,7 +22,10 @@ struct CameraScreen: View {
                     HStack {
                         compositionButton
                         Spacer()
-                        gridButton
+                        HStack(spacing: 4) {
+                            gridButton
+                            accountButton
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -75,6 +80,17 @@ struct CameraScreen: View {
                 }
             }
         } message: { Text(model.error ?? "") }
+        .confirmationDialog(
+            auth.user.map { "\($0.displayName) (\($0.provider.label))" } ?? "Account",
+            isPresented: $showsAccount,
+            titleVisibility: .visible
+        ) {
+            Button("Sign out", role: .destructive) {
+                model.stop()
+                auth.signOut()
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     // Shows the camera's whole 3:4 frame, so the saved photo is exactly what was framed.
@@ -149,6 +165,20 @@ struct CameraScreen: View {
         .accessibilityLabel("Composition grid")
         .accessibilityValue(showsGrid ? "On" : "Off")
         .accessibilityIdentifier("gridButton")
+    }
+
+    private var accountButton: some View {
+        Button { showsAccount = true } label: {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Account")
+        .accessibilityIdentifier("accountButton")
     }
 
     private var controls: some View {
@@ -654,4 +684,4 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen() }
+#Preview("Camera") { CameraScreen(auth: AuthStore()) }

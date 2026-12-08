@@ -6,4 +6,15 @@
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>GIDClientID</key><string>YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com</string>
+<key>CFBundleURLTypes</key>
+<array>
+	<dict>
+		<key>CFBundleTypeRole</key><string>Editor</string>
+		<key>CFBundleURLSchemes</key>
+		<array>
+			<string>com.googleusercontent.apps.YOUR_GOOGLE_CLIENT_ID</string>
+		</array>
+	</dict>
+</array>
 </dict></plist>
