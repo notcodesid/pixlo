@@ -2,8 +2,16 @@ import SwiftUI
 
 @main
 struct CoachCameraApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     // The intro is shown until it has been seen through or skipped once.
     @AppStorage("hasSeenIntro") private var hasSeenIntro = false
+    @State private var subscriptions: Subscriptions
+
+    init() {
+        // RevenueCat is configured before anything reads it.
+        Subscriptions.configure()
+        _subscriptions = State(initialValue: Subscriptions())
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -15,7 +23,11 @@ struct CoachCameraApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: hasSeenIntro)
+            .environment(subscriptions)
+            .task { await subscriptions.observe() }
+            .task(id: scenePhase) {
+                if scenePhase == .active { await subscriptions.refresh() }
+            }
         }
     }
 }
-

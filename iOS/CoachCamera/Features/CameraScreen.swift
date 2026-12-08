@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(Subscriptions.self) private var subscriptions
     @State private var model = CameraModel()
     @State private var showsGrid = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
@@ -155,10 +156,11 @@ struct CameraScreen: View {
         VStack(spacing: 14) {
             HintView(model: model)
             if model.lens.zooms.count > 1 { ZoomControl(model: model) }
-            // The flip button sits right of the shutter, balanced by an empty slot on the left.
+            // The flip button sits right of the shutter, balanced on the left by Pixlo Pro where this
+            // build offers it, else an empty slot.
             HStack {
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                ZStack { if subscriptions.isAvailable { ProButton() } }.frame(width: 44, height: 44)
                 Spacer()
                 ShutterButton(model: model, isSaving: model.activity == .saving) {
                     Task { await model.takePhoto() }
@@ -654,4 +656,4 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen() }
+#Preview("Camera") { CameraScreen().environment(Subscriptions()) }
