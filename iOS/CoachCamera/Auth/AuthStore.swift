@@ -52,8 +52,24 @@ final class AuthStore {
                 signOut()
             }
         case .google:
-            guard configuredGoogleClientID() != nil else { return }
-            _ = try? await GIDSignIn.sharedInstance.restorePreviousSignIn()
+            guard let clientID = configuredGoogleClientID() else { return }
+            GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+            do {
+                let googleUser = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+                let refreshed = User(
+                    id: googleUser.userID ?? current.id,
+                    provider: .google,
+                    name: googleUser.profile?.name ?? current.name,
+                    email: googleUser.profile?.email ?? current.email
+                )
+                if refreshed != current {
+                    persist(refreshed)
+                }
+            } catch {
+                if !isNetworkError(error) {
+                    signOut()
+                }
+            }
         }
     }
 
@@ -140,6 +156,17 @@ final class AuthStore {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("YOUR_GOOGLE_CLIENT_ID") else { return nil }
         return trimmed
+    }
+
+    private func isNetworkError(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        while let nsError = current {
+            if nsError.domain == NSURLErrorDomain {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 
     private func appleCredentialState(for userID: String) async -> ASAuthorizationAppleIDProvider.CredentialState {
