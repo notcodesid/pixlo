@@ -58,7 +58,7 @@ final class Subscriptions {
             customerInfo = try await Purchases.shared.customerInfo()
         } catch {
             // The cached value stays; the stream delivers the next one.
-            print("[Subscriptions] Couldn't refresh customer info: \(Self.message(for: error))")
+            print("[Subscriptions] Couldn't refresh customer info: \(Self.message(for: error) ?? "cancelled")")
         }
     }
 
