@@ -85,11 +85,20 @@ struct CameraScreen: View {
             isPresented: $showsAccount,
             titleVisibility: .visible
         ) {
-            Button("Sign out", role: .destructive) {
+            if model.pendingPhoto != nil {
+                Button("Save photo first") {
+                    Task { await model.retrySave() }
+                }
+            }
+            Button(model.pendingPhoto != nil ? "Discard photo and sign out" : "Sign out", role: .destructive) {
                 model.stop()
                 auth.signOut()
             }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            if model.pendingPhoto != nil {
+                Text("You have an unsaved photo that will be lost if you sign out.")
+            }
         }
     }
 
@@ -177,6 +186,7 @@ struct CameraScreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .disabled(model.activity == .saving)
         .accessibilityLabel("Account")
         .accessibilityIdentifier("accountButton")
     }
