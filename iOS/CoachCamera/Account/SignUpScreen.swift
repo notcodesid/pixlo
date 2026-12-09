@@ -136,14 +136,30 @@ struct SignUpScreen: View {
     }
 
     private var legal: some View {
-        let privacy = Legal.privacyURL.map { " and [Privacy Policy](\($0.absoluteString))" } ?? ""
-        return Text(LocalizedStringKey("By continuing, you agree to Pixlo’s [Terms](\(Legal.termsURL.absoluteString))\(privacy)."))
+        return Text(legalText)
             .font(.system(size: 11.5))
             .foregroundStyle(Welcome.gray)
             .tint(Welcome.gray)
             .multilineTextAlignment(.center)
             .padding(.top, 2)
     }
+}
+
+// "By continuing, you agree to Pixlo's Terms and Privacy Policy.", with both as links; the privacy
+// link is left out until Pixlo has one.
+private var legalText: AttributedString {
+    var text = AttributedString("By continuing, you agree to Pixlo’s ")
+    var terms = AttributedString("Terms")
+    terms.link = Legal.termsURL
+    terms.underlineStyle = .single
+    text += terms
+    if let privacyURL = Legal.privacyURL {
+        var privacy = AttributedString("Privacy Policy")
+        privacy.link = privacyURL
+        privacy.underlineStyle = .single
+        text += AttributedString(" and ") + privacy
+    }
+    return text + AttributedString(".")
 }
 
 private enum Welcome {
