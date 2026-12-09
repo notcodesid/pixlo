@@ -8,6 +8,9 @@ struct PhotoWall: View {
     /// When the photos have settled, in seconds from when the wall appears.
     static let settleTime = 3.6
 
+    /// What shows between the photos.
+    var background: Color = .white
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date.now
     @State private var isSettled = false
@@ -20,7 +23,7 @@ struct PhotoWall: View {
             let t = reduceMotion ? Self.settleTime : timeline.date.timeIntervalSince(start)
             Canvas { context, size in draw(in: &context, size: size, at: t) }
         }
-        .background(.white)
+        .background(background)
         .task {
             start = .now
             if reduceMotion { isSettled = true; return }

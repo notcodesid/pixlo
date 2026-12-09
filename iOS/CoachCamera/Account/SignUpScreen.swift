@@ -1,9 +1,9 @@
 import AuthenticationServices
 import SwiftUI
 
-// The first screen: a wall of photos pulls back and settles, then the welcome and the Apple and Google
-// sign-up buttons come in at the bottom. The buttons keep Apple's and Google's own look; the doodles
-// stay around them.
+// The first screen: a wall of photos pulls back over Pixlo blue and settles, then the bottom darkens
+// and the welcome and the Apple and Google sign-up buttons come in. The buttons keep Apple's and
+// Google's own look (Apple's white style, Google's light one); the doodles stay around them.
 struct SignUpScreen: View {
     @Environment(Account.self) private var account
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,12 +13,12 @@ struct SignUpScreen: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            PhotoWall()
+            PhotoWall(background: Welcome.ink)
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
-                                   .init(color: .white.opacity(0.9), location: 0.36),
-                                   .init(color: .white, location: 0.55)],
+            LinearGradient(stops: [.init(color: Welcome.deep.opacity(0), location: 0),
+                                   .init(color: Welcome.deep.opacity(0.85), location: 0.4),
+                                   .init(color: Welcome.deep, location: 0.62)],
                            startPoint: .top, endPoint: .bottom)
                 .frame(height: 440)
                 .opacity(isRevealed ? 1 : 0)
@@ -36,10 +36,10 @@ struct SignUpScreen: View {
             .padding(.bottom, 8)
             .disabled(isBusy || !isRevealed)
         }
-        .background(Color.white.ignoresSafeArea())
-        .foregroundStyle(Welcome.text)
-        .environment(\.colorScheme, .light)
-        .preferredColorScheme(.light)
+        .background(Welcome.ink.ignoresSafeArea())
+        .foregroundStyle(.white)
+        // White status bar over the blue.
+        .preferredColorScheme(.dark)
         .task {
             // The sign-up comes in once the photos have settled.
             if !reduceMotion { try? await Task.sleep(for: .seconds(PhotoWall.settleTime - 0.3)) }
@@ -55,10 +55,9 @@ struct SignUpScreen: View {
             HStack(spacing: 0) {
                 Text("Welcome to ")
                 Text("Pixlo")
-                    .foregroundStyle(Welcome.ink)
                     .overlay(alignment: .bottom) {
                         DoodleUnderline()
-                            .stroke(Welcome.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .frame(height: 10)
                             .offset(y: 9)
                     }
@@ -71,7 +70,7 @@ struct SignUpScreen: View {
             .accessibilityAddTraits(.isHeader)
             Text("Pixlo helps you frame every shot.")
                 .font(.system(size: 15.5))
-                .foregroundStyle(Welcome.gray)
+                .foregroundStyle(.white.opacity(0.8))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -83,11 +82,11 @@ struct SignUpScreen: View {
         HStack(alignment: .bottom, spacing: 6) {
             Spacer()
             StartArrow()
-                .stroke(Welcome.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 .frame(width: 22, height: 16)
             Text("start here")
                 .font(.custom("Caveat-Bold", fixedSize: 22))
-                .foregroundStyle(Welcome.ink)
+                .foregroundStyle(.white)
                 .rotationEffect(.degrees(-4))
                 .padding(.bottom, 4)
         }
@@ -105,7 +104,7 @@ struct SignUpScreen: View {
                 do { try await account.completeApple(result) } catch { message = Account.message(for: error) }
             }
         }
-        .signInWithAppleButtonStyle(.black)
+        .signInWithAppleButtonStyle(.white)
         .frame(height: 52)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .accessibilityIdentifier("signInWithAppleButton")
@@ -138,8 +137,8 @@ struct SignUpScreen: View {
     private var legal: some View {
         return Text(legalText)
             .font(.system(size: 11.5))
-            .foregroundStyle(Welcome.gray)
-            .tint(Welcome.gray)
+            .foregroundStyle(.white.opacity(0.75))
+            .tint(.white.opacity(0.75))
             .multilineTextAlignment(.center)
             .padding(.top, 2)
     }
@@ -164,8 +163,8 @@ private var legalText: AttributedString {
 
 private enum Welcome {
     static let ink = Color(red: 0, green: 0x31 / 255, blue: 0xE2 / 255)
-    static let text = Color(red: 0x0B / 255, green: 0x1A / 255, blue: 0x4A / 255)
-    static let gray = Color(red: 0x4B / 255, green: 0x55 / 255, blue: 0x63 / 255)
+    // The darker blue the bottom fades to, under the text and buttons.
+    static let deep = Color(red: 0, green: 0x1A / 255, blue: 0x7A / 255)
 }
 
 private extension View {
