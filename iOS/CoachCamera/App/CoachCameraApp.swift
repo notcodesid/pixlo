@@ -9,6 +9,9 @@ struct CoachCameraApp: App {
     @State private var subscriptions: Subscriptions
     @State private var freePhotos = FreePhotos()
     @State private var account = Account()
+    // The account sheet belongs to the gallery's profile button. Launching with -openAccount YES opens
+    // it over the camera, for testing until the gallery is in.
+    @State private var showsAccount = UserDefaults.standard.bool(forKey: "openAccount")
 
     init() {
         // RevenueCat is configured before anything reads it.
@@ -23,7 +26,9 @@ struct CoachCameraApp: App {
                 if !account.isSignedIn {
                     SignUpScreen().transition(.opacity)
                 } else if hasSeenIntro {
-                    CameraScreen().transition(.opacity)
+                    CameraScreen()
+                        .accountSheet(isPresented: $showsAccount)
+                        .transition(.opacity)
                 } else {
                     IntroScreen { hasSeenIntro = true }.transition(.opacity)
                 }

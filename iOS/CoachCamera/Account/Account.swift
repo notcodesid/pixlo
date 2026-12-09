@@ -15,11 +15,22 @@ final class Account {
 
     private static let providerKey = "accountProvider"
     private static let userKey = "accountUserID"
+    private static let nameKey = "accountName"
+    private static let emailKey = "accountEmail"
+
+    // Where a deleted account is also removed from Apple and RevenueCat: a small server that revokes
+    // the Sign in with Apple token and deletes the RevenueCat customer, which both need secret keys the
+    // app can't hold. Until it's set, deleting removes the account from this phone only.
+    static let deletionEndpoint: URL? = nil
 
     private let defaults: UserDefaults
 
     private(set) var provider: Provider?
     private(set) var userID: String?
+    /// The person's name and email, as the provider shared them. Apple shares them only the first time
+    /// someone signs in to Pixlo, so they're kept here; either can be missing.
+    private(set) var name: String?
+    private(set) var email: String?
 
     var isSignedIn: Bool { userID != nil }
 
@@ -27,6 +38,8 @@ final class Account {
         self.defaults = defaults
         provider = defaults.string(forKey: Self.providerKey).flatMap(Provider.init(rawValue:))
         userID = provider == nil ? nil : defaults.string(forKey: Self.userKey)
+        name = defaults.string(forKey: Self.nameKey)
+        email = defaults.string(forKey: Self.emailKey)
     }
 
     // Google sign-in needs the app's iOS OAuth client id, as GIDClientID in Info.plist, and its
@@ -43,7 +56,8 @@ final class Account {
             guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
                 throw AccountError.unexpected
             }
-            await signedIn(.apple, userID: credential.user)
+            let name = credential.fullName.map { PersonNameComponentsFormatter().string(from: $0) }
+            await signedIn(.apple, userID: credential.user, name: name, email: credential.email)
         case .failure(let error):
             if (error as? ASAuthorizationError)?.code == .canceled { return }
             throw error
@@ -58,7 +72,7 @@ final class Account {
         do {
             let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
             guard let id = result.user.userID else { throw AccountError.unexpected }
-            await signedIn(.google, userID: id)
+            await signedIn(.google, userID: id, name: result.user.profile?.name, email: result.user.profile?.email)
         } catch GIDSignInError.canceled {
             return
         }
@@ -81,11 +95,49 @@ final class Account {
         if Purchases.isConfigured, !Purchases.shared.isAnonymous { _ = try? await Purchases.shared.logOut() }
     }
 
-    private func signedIn(_ provider: Provider, userID: String) async {
+    /// Deletes the account: on the server when there is one (Apple's token revoked, the RevenueCat
+    /// customer deleted), then on this phone, which signs out. Photos saved to Photos stay there, and the
+    /// free photos already taken stay counted, so deleting doesn't give back free photos.
+    func deleteAccount() async throws {
+        guard let provider, let userID else { return }
+        if let endpoint = Self.deletionEndpoint {
+            // Revoking needs a fresh authorization code, so Apple asks the person to confirm once more.
+            let code = provider == .apple ? try await AppleReauthorization().code() : nil
+            try await Self.requestDeletion(at: endpoint, provider: provider, userID: userID, appleCode: code)
+        }
+        name = nil
+        email = nil
+        defaults.removeObject(forKey: Self.nameKey)
+        defaults.removeObject(forKey: Self.emailKey)
+        await signOut()
+    }
+
+    private static func requestDeletion(at endpoint: URL, provider: Provider, userID: String, appleCode: String?) async throws {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body = ["provider": provider.rawValue, "userID": userID, "appUserID": "\(provider.rawValue):\(userID)"]
+        body["authorizationCode"] = appleCode
+        request.httpBody = try JSONEncoder().encode(body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AccountError.deletionFailed }
+    }
+
+    private func signedIn(_ provider: Provider, userID: String, name: String?, email: String?) async {
+        // A different person than last time starts with nothing; the same person keeps what Apple
+        // shared before, when it doesn't share it again.
+        if userID != defaults.string(forKey: Self.userKey) {
+            self.name = nil
+            self.email = nil
+        }
         self.provider = provider
         self.userID = userID
+        if let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { self.name = name }
+        if let email, !email.isEmpty { self.email = email }
         defaults.set(provider.rawValue, forKey: Self.providerKey)
         defaults.set(userID, forKey: Self.userKey)
+        defaults.set(self.name, forKey: Self.nameKey)
+        defaults.set(self.email, forKey: Self.emailKey)
         // RevenueCat's customer becomes this account, keeping purchases made before signing in.
         if Purchases.isConfigured { _ = try? await Purchases.shared.logIn("\(provider.rawValue):\(userID)") }
     }
@@ -104,13 +156,49 @@ final class Account {
 }
 
 enum AccountError: Error {
-    case googleNotSetUp, unexpected
+    case googleNotSetUp, unexpected, deletionFailed
 
     var message: String {
         switch self {
         case .googleNotSetUp: return "Google sign-in isn’t set up in this build yet."
         case .unexpected: return "Something went wrong signing in. Please try again."
+        case .deletionFailed: return "Couldn’t delete your account right now. Check your connection and try again."
         }
+    }
+}
+
+// Asks Sign in with Apple once more, for a fresh authorization code the server can revoke with.
+@MainActor
+private final class AppleReauthorization: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    private var continuation: CheckedContinuation<String, Error>?
+
+    func code() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            let controller = ASAuthorizationController(authorizationRequests: [ASAuthorizationAppleIDProvider().createRequest()])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            controller.performRequests()
+        }
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        let credential = authorization.credential as? ASAuthorizationAppleIDCredential
+        if let data = credential?.authorizationCode, let code = String(data: data, encoding: .utf8) {
+            continuation?.resume(returning: code)
+        } else {
+            continuation?.resume(throwing: AccountError.unexpected)
+        }
+        continuation = nil
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        continuation?.resume(throwing: error)
+        continuation = nil
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        UIApplication.shared.topViewController?.view.window ?? ASPresentationAnchor()
     }
 }
 
