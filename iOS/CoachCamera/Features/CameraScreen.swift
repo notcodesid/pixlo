@@ -9,6 +9,7 @@ struct CameraScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Subscriptions.self) private var subscriptions
     @Environment(FreePhotos.self) private var freePhotos
+    @Environment(GalleryStore.self) private var gallery
     @State private var showsPaywall = false
     @State private var model = CameraModel()
     @State private var showsCompositions = false
@@ -67,6 +68,11 @@ struct CameraScreen: View {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, model.showsSavedMessage else { return }
             model.showsSavedMessage = false
+        }
+        .task {
+            model.onSaved = { [gallery] data, rule in
+                Task { await gallery.add(data, rule: rule) }
+            }
         }
         .onChange(of: model.savedCount) {
             guard isLimited else { return }
@@ -267,7 +273,7 @@ private struct ShutterStrip: View {
                 ZoomDots(isOpen: shown, from: middle, to: middle + offset * reach)
                     .frame(height: 16)
                     .padding(.horizontal, 64)
-                thumbnail
+                LastPhotoButton()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if canZoom {
                     zoomButton(isOpen: shown)
@@ -295,31 +301,6 @@ private struct ShutterStrip: View {
         .sensoryFeedback(.selection, trigger: isOpen)
         // A tick at each whole step of zoom while sliding.
         .sensoryFeedback(.selection, trigger: Int(model.lens.zoom.rounded(.down)))
-    }
-
-    private var thumbnail: some View {
-        Button {
-            if let url = URL(string: "photos-redirect://") { UIApplication.shared.open(url) }
-        } label: {
-            ZStack {
-                Circle().fill(Color(white: 0.16))
-                if let photo = model.lastPhoto {
-                    Image(uiImage: photo).resizable().scaledToFill()
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                        .id(model.savedCount)
-                }
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(Circle())
-            .overlay { Circle().stroke(.white.opacity(0.9), lineWidth: 2) }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: model.savedCount)
-        .disabled(model.lastPhoto == nil)
-        .accessibilityLabel("Last photo")
-        .accessibilityHint("Opens Photos")
-        .accessibilityIdentifier("lastPhotoButton")
     }
 
     private func zoomButton(isOpen: Bool) -> some View {
@@ -905,4 +886,6 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen().environment(Subscriptions()).environment(FreePhotos()) }
+#Preview("Camera") {
+    CameraScreen().environment(Subscriptions()).environment(FreePhotos()).environment(GalleryStore())
+}

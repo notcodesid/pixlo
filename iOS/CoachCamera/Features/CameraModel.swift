@@ -56,8 +56,12 @@ final class CameraModel {
     var pendingPhoto: Data?
     /// Photos saved to the library since launch; goes up by one with each, for the free plan's count.
     private(set) var savedCount = 0
-    /// A small copy of the last photo saved, for the thumbnail beside the shutter.
-    private(set) var lastPhoto: UIImage?
+    // Called with each photo once it's in the Photos app, and the composition it was framed with, for
+    // Pixlo's own gallery.
+    @ObservationIgnored var onSaved: ((Data, String?) -> Void)?
+    // The composition when the shutter was pressed, which the guide may have moved on from by the
+    // time the photo is saved.
+    private var pendingRule: String?
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -355,6 +359,7 @@ final class CameraModel {
         defer { activity = .idle }
         do {
             // Saved exactly as the camera delivered it: no crop and no second compression.
+            pendingRule = style
             pendingPhoto = try await camera.capture()
             try await savePendingPhoto()
         } catch { report(error) }
@@ -371,16 +376,9 @@ final class CameraModel {
     private func savePendingPhoto() async throws {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
-        lastPhoto = await Self.thumbnail(of: data)
+        onSaved?(data, pendingRule)
         pendingPhoto = nil
         savedCount += 1
         showsSavedMessage = true
-    }
-
-    // Small enough to decode quickly off the main actor; the thumbnail is 52 points across.
-    private nonisolated static func thumbnail(of data: Data) async -> UIImage? {
-        await Task.detached(priority: .utility) {
-            UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 180, height: 240))
-        }.value
     }
 }

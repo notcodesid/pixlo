@@ -9,26 +9,15 @@
 9A4F2D6E8B1C4E07A5D3F6B2 = { isa = PBXBuildFile; fileRef = 5E0B7C93A1D64F28B3C7E9A1; };
 B61B2E1929C0435F23306E40 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = CoachCamera/Resources/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 FF27801477052D74408FA36F = { isa = PBXBuildFile; fileRef = B61B2E1929C0435F23306E40; };
-4E7A1C2B9D3F4A5B8C6D7E01 = { isa = PBXGroup; name = Subscriptions; children = (4E7A1C2B9D3F4A5B8C6D7E02, 4E7A1C2B9D3F4A5B8C6D7E04, 4E7A1C2B9D3F4A5B8C6D7E10, 4E7A1C2B9D3F4A5B8C6D7E12); sourceTree = "<group>"; };
+4E7A1C2B9D3F4A5B8C6D7E01 = { isa = PBXGroup; name = Subscriptions; children = (4E7A1C2B9D3F4A5B8C6D7E02, 4E7A1C2B9D3F4A5B8C6D7E10, 4E7A1C2B9D3F4A5B8C6D7E12); sourceTree = "<group>"; };
 4E7A1C2B9D3F4A5B8C6D7E02 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Subscriptions/Subscriptions.swift"; sourceTree = SOURCE_ROOT; };
 4E7A1C2B9D3F4A5B8C6D7E03 = { isa = PBXBuildFile; fileRef = 4E7A1C2B9D3F4A5B8C6D7E02; };
-4E7A1C2B9D3F4A5B8C6D7E04 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Subscriptions/ProButton.swift"; sourceTree = SOURCE_ROOT; };
-4E7A1C2B9D3F4A5B8C6D7E05 = { isa = PBXBuildFile; fileRef = 4E7A1C2B9D3F4A5B8C6D7E04; };
-5A1C0E7B3D2F4A6B8C9D0E01 = { isa = PBXGroup; name = Account; children = (5A1C0E7B3D2F4A6B8C9D0E02, 5A1C0E7B3D2F4A6B8C9D0E04, 5A1C0E7B3D2F4A6B8C9D0E06, 5A1C0E7B3D2F4A6B8C9D0E08, 5A1C0E7B3D2F4A6B8C9D0E10); sourceTree = "<group>"; };
-5A1C0E7B3D2F4A6B8C9D0E02 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Account/Account.swift"; sourceTree = SOURCE_ROOT; };
-5A1C0E7B3D2F4A6B8C9D0E03 = { isa = PBXBuildFile; fileRef = 5A1C0E7B3D2F4A6B8C9D0E02; };
-5A1C0E7B3D2F4A6B8C9D0E04 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Account/Legal.swift"; sourceTree = SOURCE_ROOT; };
+5A1C0E7B3D2F4A6B8C9D0E01 = { isa = PBXGroup; name = Settings; children = (5A1C0E7B3D2F4A6B8C9D0E04, 7C3E5A9B2D4F4B6C8E1A0D01); sourceTree = "<group>"; };
+5A1C0E7B3D2F4A6B8C9D0E04 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Settings/Legal.swift"; sourceTree = SOURCE_ROOT; };
 5A1C0E7B3D2F4A6B8C9D0E05 = { isa = PBXBuildFile; fileRef = 5A1C0E7B3D2F4A6B8C9D0E04; };
-5A1C0E7B3D2F4A6B8C9D0E06 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Account/SignUpScreen.swift"; sourceTree = SOURCE_ROOT; };
-5A1C0E7B3D2F4A6B8C9D0E07 = { isa = PBXBuildFile; fileRef = 5A1C0E7B3D2F4A6B8C9D0E06; };
-5A1C0E7B3D2F4A6B8C9D0E08 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Account/PhotoWall.swift"; sourceTree = SOURCE_ROOT; };
-5A1C0E7B3D2F4A6B8C9D0E09 = { isa = PBXBuildFile; fileRef = 5A1C0E7B3D2F4A6B8C9D0E08; };
-5A1C0E7B3D2F4A6B8C9D0E10 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Account/AccountSheet.swift"; sourceTree = SOURCE_ROOT; };
-5A1C0E7B3D2F4A6B8C9D0E11 = { isa = PBXBuildFile; fileRef = 5A1C0E7B3D2F4A6B8C9D0E10; };
+7C3E5A9B2D4F4B6C8E1A0D01 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Settings/SettingsSheet.swift"; sourceTree = SOURCE_ROOT; };
+7C3E5A9B2D4F4B6C8E1A0D02 = { isa = PBXBuildFile; fileRef = 7C3E5A9B2D4F4B6C8E1A0D01; };
 5A1C0E7B3D2F4A6B8C9D0E0A = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CoachCamera/Resources/CoachCamera.entitlements; sourceTree = SOURCE_ROOT; };
-5A1C0E7B3D2F4A6B8C9D0E0B = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git"; requirement = { kind = upToNextMajorVersion; minimumVersion = 10.0.0; }; };
-5A1C0E7B3D2F4A6B8C9D0E0C = { isa = XCSwiftPackageProductDependency; package = 5A1C0E7B3D2F4A6B8C9D0E0B; productName = GoogleSignIn; };
-5A1C0E7B3D2F4A6B8C9D0E0D = { isa = PBXBuildFile; productRef = 5A1C0E7B3D2F4A6B8C9D0E0C; };
 4E7A1C2B9D3F4A5B8C6D7E10 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Subscriptions/FreePhotos.swift"; sourceTree = SOURCE_ROOT; };
 4E7A1C2B9D3F4A5B8C6D7E11 = { isa = PBXBuildFile; fileRef = 4E7A1C2B9D3F4A5B8C6D7E10; };
 4E7A1C2B9D3F4A5B8C6D7E12 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Subscriptions/PaywallScreen.swift"; sourceTree = SOURCE_ROOT; };
@@ -41,7 +30,12 @@ FF27801477052D74408FA36F = { isa = PBXBuildFile; fileRef = B61B2E1929C0435F23306
 4E7A1C2B9D3F4A5B8C6D7E09 = { isa = PBXBuildFile; productRef = 4E7A1C2B9D3F4A5B8C6D7E07; };
 4E7A1C2B9D3F4A5B8C6D7E0A = { isa = PBXBuildFile; productRef = 4E7A1C2B9D3F4A5B8C6D7E08; };
 B3D57D810E8D9169C02AFD20 = { isa = PBXGroup; name = Resources; children = (0112DAE3F84CB4DF5179BE01, B61B2E1929C0435F23306E40, 5E0B7C93A1D64F28B3C7E9A1, 4E7A1C2B9D3F4A5B8C6D7E14, 5A1C0E7B3D2F4A6B8C9D0E0A); sourceTree = "<group>"; };
-3A2A88DEEFF3D1D23E496597 = { isa = PBXGroup; name = CoachCamera; children = (49FD95CD032EF842D70FF423, 7DCB2A14F711C50C770AFDB8, 5B60F76A37D484B932BC0CCB, 111C1662F934E0F40648C670, 4E7A1C2B9D3F4A5B8C6D7E01, 5A1C0E7B3D2F4A6B8C9D0E01, B3D57D810E8D9169C02AFD20); sourceTree = "<group>"; };
+3A2A88DEEFF3D1D23E496597 = { isa = PBXGroup; name = CoachCamera; children = (6B2D4F8A1C3E4A5B9D7E0F11, 49FD95CD032EF842D70FF423, 7DCB2A14F711C50C770AFDB8, 5B60F76A37D484B932BC0CCB, 111C1662F934E0F40648C670, 4E7A1C2B9D3F4A5B8C6D7E01, 5A1C0E7B3D2F4A6B8C9D0E01, B3D57D810E8D9169C02AFD20); sourceTree = "<group>"; };
+6B2D4F8A1C3E4A5B9D7E0F11 = { isa = PBXGroup; name = Gallery; children = (6B2D4F8A1C3E4A5B9D7E0F12, 6B2D4F8A1C3E4A5B9D7E0F14); sourceTree = "<group>"; };
+6B2D4F8A1C3E4A5B9D7E0F12 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Gallery/GalleryStore.swift"; sourceTree = SOURCE_ROOT; };
+6B2D4F8A1C3E4A5B9D7E0F13 = { isa = PBXBuildFile; fileRef = 6B2D4F8A1C3E4A5B9D7E0F12; };
+6B2D4F8A1C3E4A5B9D7E0F14 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Gallery/GalleryScreen.swift"; sourceTree = SOURCE_ROOT; };
+6B2D4F8A1C3E4A5B9D7E0F15 = { isa = PBXBuildFile; fileRef = 6B2D4F8A1C3E4A5B9D7E0F14; };
 2297CC7C26B2D4ED4C0854E0 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/App/CoachCameraApp.swift"; sourceTree = SOURCE_ROOT; };
 A54B82E6C8B955E5ECF88344 = { isa = PBXBuildFile; fileRef = 2297CC7C26B2D4ED4C0854E0; };
 E3819E9FA65BDBECC85D82EC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Camera/CameraPreview.swift"; sourceTree = SOURCE_ROOT; };
@@ -68,15 +62,15 @@ B0DF90C585C814D7548C5D4E = { isa = PBXFileReference; lastKnownFileType = sourcec
 C7D2E4F16A8B4C35B9E1D3F7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoachCamera/Features/IntroScreen.swift"; sourceTree = SOURCE_ROOT; };
 D8E3F5A27B9C4D46CAF2E4A8 = { isa = PBXBuildFile; fileRef = C7D2E4F16A8B4C35B9E1D3F7; };
 91865EF60128E0F462DC71D4 = { isa = PBXBuildFile; fileRef = B0DF90C585C814D7548C5D4E; };
-38A007151ABE87CC01A5B6E9 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = CoachCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
+38A007151ABE87CC01A5B6E9 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Pixlo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 B28B7AF69320201D1CF206EB = { isa = PBXGroup; children = (3A2A88DEEFF3D1D23E496597, FBDC4F23F93125BBEEAE800C); sourceTree = "<group>"; };
 FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (38A007151ABE87CC01A5B6E9); name = Products; sourceTree = "<group>"; };
-BCE16DD0260827ECF338C787 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C4D9E17A52B84F03A6C01E8B, D8E3F5A27B9C4D46CAF2E4A8, A54B82E6C8B955E5ECF88344, D0AF138C2A1D7B751E5FA26A, F95745BDC55647265CBB8DA3, 6A19745EFC6BDC63F8CEB854, 17838C97667D49983EE625D1, 625430B290401F6D1334175F, BFA3B4092538D810A1401D2B, 91865EF60128E0F462DC71D4, 5D09D74A394102DB8A0E6F22, 2FBD70090B4ECB0AD648184A, 3CFB114EBDF281634761AF52, 4E7A1C2B9D3F4A5B8C6D7E03, 4E7A1C2B9D3F4A5B8C6D7E05, 4E7A1C2B9D3F4A5B8C6D7E11, 4E7A1C2B9D3F4A5B8C6D7E13, 5A1C0E7B3D2F4A6B8C9D0E03, 5A1C0E7B3D2F4A6B8C9D0E05, 5A1C0E7B3D2F4A6B8C9D0E07, 5A1C0E7B3D2F4A6B8C9D0E09, 5A1C0E7B3D2F4A6B8C9D0E11, ); runOnlyForDeploymentPostprocessing = 0; };
-7561BFB015D8F536760CB671 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (4E7A1C2B9D3F4A5B8C6D7E09, 4E7A1C2B9D3F4A5B8C6D7E0A, 5A1C0E7B3D2F4A6B8C9D0E0D); runOnlyForDeploymentPostprocessing = 0; };
+BCE16DD0260827ECF338C787 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (6B2D4F8A1C3E4A5B9D7E0F13, 6B2D4F8A1C3E4A5B9D7E0F15, C4D9E17A52B84F03A6C01E8B, D8E3F5A27B9C4D46CAF2E4A8, A54B82E6C8B955E5ECF88344, D0AF138C2A1D7B751E5FA26A, F95745BDC55647265CBB8DA3, 6A19745EFC6BDC63F8CEB854, 17838C97667D49983EE625D1, 625430B290401F6D1334175F, BFA3B4092538D810A1401D2B, 91865EF60128E0F462DC71D4, 5D09D74A394102DB8A0E6F22, 2FBD70090B4ECB0AD648184A, 3CFB114EBDF281634761AF52, 4E7A1C2B9D3F4A5B8C6D7E03, 4E7A1C2B9D3F4A5B8C6D7E11, 4E7A1C2B9D3F4A5B8C6D7E13, 5A1C0E7B3D2F4A6B8C9D0E05, 7C3E5A9B2D4F4B6C8E1A0D02, ); runOnlyForDeploymentPostprocessing = 0; };
+7561BFB015D8F536760CB671 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (4E7A1C2B9D3F4A5B8C6D7E09, 4E7A1C2B9D3F4A5B8C6D7E0A); runOnlyForDeploymentPostprocessing = 0; };
 0189424A5A60FED329FA868E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (FF27801477052D74408FA36F, 9A4F2D6E8B1C4E07A5D3F6B2, 4E7A1C2B9D3F4A5B8C6D7E15); runOnlyForDeploymentPostprocessing = 0; };
 89E1FD6268CC0F221A2BE178 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; }; };
 7082CC0B6FC1282FCEABD07A = { isa = XCBuildConfiguration; name = Debug; buildSettings = {
- PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.notcodesid.pixlo;
+ PRODUCT_NAME = Pixlo; PRODUCT_MODULE_NAME = CoachCamera; PRODUCT_BUNDLE_IDENTIFIER = com.notcodesid.pixlo;
  GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = CoachCamera/Resources/Info.plist;
  INFOPLIST_KEY_CFBundleDisplayName = Pixlo; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 9;
  TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -85,7 +79,7 @@ BCE16DD0260827ECF338C787 = { isa = PBXSourcesBuildPhase; buildActionMask = 21474
  }; };
 E6DE6C99132752C914FEF632 = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; }; };
 639A7CA24D39909E713B47F7 = { isa = XCBuildConfiguration; name = Release; buildSettings = {
- PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.notcodesid.pixlo;
+ PRODUCT_NAME = Pixlo; PRODUCT_MODULE_NAME = CoachCamera; PRODUCT_BUNDLE_IDENTIFIER = com.notcodesid.pixlo;
  GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = CoachCamera/Resources/Info.plist;
  INFOPLIST_KEY_CFBundleDisplayName = Pixlo; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 9;
  TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -94,6 +88,6 @@ E6DE6C99132752C914FEF632 = { isa = XCBuildConfiguration; name = Release; buildSe
  }; };
 862894B703A6DEDF96A9DD6C = { isa = XCConfigurationList; buildConfigurations = (89E1FD6268CC0F221A2BE178, E6DE6C99132752C914FEF632); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 C57128001CE614BF8549D6BB = { isa = XCConfigurationList; buildConfigurations = (7082CC0B6FC1282FCEABD07A, 639A7CA24D39909E713B47F7); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-0E8A3AD980EC179856012B7E = { isa = PBXNativeTarget; buildConfigurationList = C57128001CE614BF8549D6BB; buildPhases = (BCE16DD0260827ECF338C787, 7561BFB015D8F536760CB671, 0189424A5A60FED329FA868E); buildRules = (); dependencies = (); packageProductDependencies = (4E7A1C2B9D3F4A5B8C6D7E07, 4E7A1C2B9D3F4A5B8C6D7E08, 5A1C0E7B3D2F4A6B8C9D0E0C); name = CoachCamera; productName = CoachCamera; productReference = 38A007151ABE87CC01A5B6E9; productType = "com.apple.product-type.application"; };
-98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; }; buildConfigurationList = 862894B703A6DEDF96A9DD6C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = B28B7AF69320201D1CF206EB; packageReferences = (4E7A1C2B9D3F4A5B8C6D7E06, 5A1C0E7B3D2F4A6B8C9D0E0B); productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (0E8A3AD980EC179856012B7E); };
+0E8A3AD980EC179856012B7E = { isa = PBXNativeTarget; buildConfigurationList = C57128001CE614BF8549D6BB; buildPhases = (BCE16DD0260827ECF338C787, 7561BFB015D8F536760CB671, 0189424A5A60FED329FA868E); buildRules = (); dependencies = (); packageProductDependencies = (4E7A1C2B9D3F4A5B8C6D7E07, 4E7A1C2B9D3F4A5B8C6D7E08); name = CoachCamera; productName = CoachCamera; productReference = 38A007151ABE87CC01A5B6E9; productType = "com.apple.product-type.application"; };
+98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; }; buildConfigurationList = 862894B703A6DEDF96A9DD6C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = B28B7AF69320201D1CF206EB; packageReferences = (4E7A1C2B9D3F4A5B8C6D7E06); productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (0E8A3AD980EC179856012B7E); };
 }; rootObject = 98F54143AB4E86B28C3AFEE0; }
