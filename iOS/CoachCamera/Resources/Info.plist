@@ -7,4 +7,12 @@
 <key>UIAppFonts</key><array><string>Caveat-Bold.ttf</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>GIDClientID</key><string>74772495099-ctm5rhr0biuhukbpp8ohplpbscnk8o64.apps.googleusercontent.com</string>
+<key>CFBundleURLTypes</key>
+<array>
+	<dict>
+		<key>CFBundleTypeRole</key><string>Editor</string>
+		<key>CFBundleURLSchemes</key><array><string>com.googleusercontent.apps.74772495099-ctm5rhr0biuhukbpp8ohplpbscnk8o64</string></array>
+	</dict>
+</array>
 </dict></plist>

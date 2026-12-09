@@ -8,13 +8,13 @@ import RevenueCat
 final class Subscriptions {
     nonisolated static let entitlementID = "pixlo_pro"
 
-    // A Test Store key works only in Debug: the SDK deliberately crashes a Release build configured with
-    // one, so a build can't reach the App Store with it. Release needs the project's Apple key (appl_…)
-    // from the RevenueCat dashboard; until it's set, Release builds run without Pro and hide its button.
+    // Debug builds use the Test Store, whose purchases are simulated and never charged; the SDK
+    // deliberately crashes a Release build configured with a Test Store key. Release uses the project's
+    // App Store key. Both are public keys, made to ship inside the app.
     #if DEBUG
     private static let apiKey: String? = "test_pXeKsHTJlrpfFQknxtcDiSHOozh"
     #else
-    private static let apiKey: String? = nil
+    private static let apiKey: String? = "appl_ArJmKyELfZZeylbjmwprwgeISbS"
     #endif
 
     /// Configures the SDK once, at launch, before anything reads `Purchases.shared`.
