@@ -1,5 +1,6 @@
 import Observation
 import Foundation
+import UIKit
 
 @MainActor @Observable
 final class CameraModel {
@@ -55,6 +56,8 @@ final class CameraModel {
     var pendingPhoto: Data?
     /// Photos saved to the library since launch; goes up by one with each, for the free plan's count.
     private(set) var savedCount = 0
+    /// A small copy of the last photo saved, for the thumbnail beside the shutter.
+    private(set) var lastPhoto: UIImage?
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -122,6 +125,20 @@ final class CameraModel {
         lens.zoom = level
         lens = await camera.zoom(to: level)
         // A new zoom shows a different picture, so the guide starts over.
+        clearGuide()
+    }
+
+    // Follows a finger on the zoom strip, kept within what the camera can do. The guide starts over
+    // once the finger lets go, in zoomEnded.
+    func zoomLive(to level: Double) {
+        guard ready, lens.canZoom else { return }
+        let next = min(max(level, lens.zoomRange.lowerBound), lens.zoomRange.upperBound)
+        guard next != lens.zoom else { return }
+        lens.zoom = next
+        camera.setZoom(next)
+    }
+
+    func zoomEnded() {
         clearGuide()
     }
 
@@ -354,8 +371,16 @@ final class CameraModel {
     private func savePendingPhoto() async throws {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
+        lastPhoto = await Self.thumbnail(of: data)
         pendingPhoto = nil
         savedCount += 1
         showsSavedMessage = true
+    }
+
+    // Small enough to decode quickly off the main actor; the thumbnail is 52 points across.
+    private nonisolated static func thumbnail(of data: Data) async -> UIImage? {
+        await Task.detached(priority: .utility) {
+            UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 180, height: 240))
+        }.value
     }
 }

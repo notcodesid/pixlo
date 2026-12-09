@@ -8,9 +8,13 @@ final class SimulatorCamera {
 
     func start() async throws {}
     func stop() {}
-    // The sample photo has no lenses to zoom between and no front camera, so those buttons stay hidden.
-    func lens() async -> CameraLens { CameraLens() }
-    func zoom(to level: Double) async -> CameraLens { CameraLens() }
+    // The sample photo has no lenses and no front camera. It zooms by enlarging the sample, so the zoom
+    // strip can be tried; photos are still the whole sample.
+    private var zoomLevel = 1.0
+    private var lensInfo: CameraLens { CameraLens(zoomRange: 1...5, zoom: zoomLevel) }
+    func lens() async -> CameraLens { lensInfo }
+    func zoom(to level: Double) async -> CameraLens { zoomLevel = level; return lensInfo }
+    func setZoom(_ level: Double) { zoomLevel = level }
     func flip() async throws -> CameraLens { CameraLens() }
     // The sample photo has nothing to focus.
     func focus(at point: CGPoint) {}

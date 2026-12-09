@@ -2,12 +2,16 @@
 import Foundation
 
 // What the current camera offers: its zoom levels as the system camera labels them (0.5 is the ultra
-// wide), the one in use, and whether there's another camera to flip to.
+// wide), the range the zoom strip can slide through, the level in use, and whether there's another
+// camera to flip to.
 struct CameraLens: Equatable, Sendable {
     var isFront = false
     var zooms: [Double] = []
+    var zoomRange: ClosedRange<Double> = 1...1
     var zoom = 1.0
     var canFlip = false
+
+    var canZoom: Bool { zoomRange.lowerBound < zoomRange.upperBound }
 }
 
 // All capture-session mutations and delegate state are confined to queue.
@@ -216,7 +220,11 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         let range = device.minAvailableVideoZoomFactor...device.maxAvailableVideoZoomFactor
         let zooms = device.position == .back ? [0.5, 1, 2, 5].filter { range.contains($0 * zoomScale) } : []
         let other: AVCaptureDevice.Position = device.position == .back ? .front : .back
-        return CameraLens(isFront: device.position == .front, zooms: zooms, zoom: zoomLevel,
+        // The strip slides from the widest lens to 10×, or as far as the camera goes if that's less.
+        let zoomRange = device.position == .back
+            ? (range.lowerBound / zoomScale)...max(range.lowerBound / zoomScale, min(10, range.upperBound / zoomScale))
+            : 1...1
+        return CameraLens(isFront: device.position == .front, zooms: zooms, zoomRange: zoomRange, zoom: zoomLevel,
                           canFlip: Self.device(at: other) != nil)
     }
 
@@ -224,6 +232,11 @@ final class CameraService: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: self.lensInfo) }
         }
+    }
+
+    // Follows a finger on the zoom strip: set at once, without the ramp, and without waiting.
+    func setZoom(_ level: Double) {
+        queue.async { self.setZoom(level, animated: false) }
     }
 
     func zoom(to level: Double) async -> CameraLens {
