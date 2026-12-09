@@ -1,0 +1,16 @@
+# Deploy with `npx wrangler deploy` from this folder, after `npx wrangler login`.
+# Secrets, set once with `npx wrangler secret put <NAME>` (never commit them):
+#   APPLE_PRIVATE_KEY      the Sign in with Apple key (.p8 file contents) from developer.apple.com
+#   REVENUECAT_SECRET_KEY  a RevenueCat secret API key (sk_…), from Project settings → API keys
+name = "pixlo"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+APPLE_TEAM_ID = "6RD2R9K5BC"
+APPLE_CLIENT_ID = "com.notcodesid.pixlo"
+# The Key ID shown next to the Sign in with Apple key on developer.apple.com.
+APPLE_KEY_ID = ""
+# The app's iOS OAuth client ID (the same value as GIDClientID in the app's Info.plist).
+GOOGLE_CLIENT_ID = ""
+CONTACT_EMAIL = "notcodesid@gmail.com"

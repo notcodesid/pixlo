@@ -219,7 +219,8 @@ struct AccountSheet: View {
             Text("Delete your account?")
                 .font(.system(size: 26, weight: .heavy))
                 .padding(.top, 6)
-            Text("Pixlo forgets you on this phone. Photos in your Photos app stay."
+            Text((Account.deletionEndpoint == nil ? "Pixlo forgets you on this phone." : "Pixlo deletes your account and your Pro record.")
+                 + " Photos in your Photos app stay."
                  + (isPro ? " Pixlo Pro keeps billing until you cancel it in Settings." : ""))
                 .font(.system(size: 15))
                 .foregroundStyle(Sheet.gray)
@@ -298,6 +299,7 @@ struct AccountSheet: View {
 
 // MARK: - Full privacy policy
 
+// The same words as the policy page the server serves (server/src/policy.js): change both together.
 struct PrivacyPolicyScreen: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -306,7 +308,10 @@ struct PrivacyPolicyScreen: View {
         ("Your photos", "Your photos never leave your phone. The composition guide runs on the phone itself, and Pixlo has no server that receives images."),
         ("Purchases", "Payments are handled by Apple. We use RevenueCat to know whether you have Pro. RevenueCat receives your account ID and your plan, and nothing else."),
         ("Ads and tracking", "Pixlo shows no ads and uses no tracking or analytics that follow you across apps or websites."),
-        ("Deleting your data", "Delete your account in Account → Delete account. Pixlo forgets your account on this phone. Photos saved to your Photos app stay there."),
+        ("Deleting your data", "Delete your account in Account → Delete account. "
+            + (Account.deletionEndpoint == nil ? "Pixlo forgets your account on this phone."
+               : "We revoke Pixlo’s access to your Apple sign-in, ask RevenueCat to delete your record, and forget your account on your phone.")
+            + " Photos saved to your Photos app stay there."),
         ("Children", "Pixlo is not made for children under 13 and we do not knowingly collect their data."),
         ("Changes", "If this policy changes, we will update the date above and tell you in the app."),
         ("Contact", "Questions? Write to \(Legal.contactEmail)."),

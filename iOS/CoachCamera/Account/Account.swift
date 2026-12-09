@@ -18,10 +18,10 @@ final class Account {
     private static let nameKey = "accountName"
     private static let emailKey = "accountEmail"
 
-    // Where a deleted account is also removed from Apple and RevenueCat: a small server that revokes
-    // the Sign in with Apple token and deletes the RevenueCat customer, which both need secret keys the
-    // app can't hold. Until it's set, deleting removes the account from this phone only.
-    static let deletionEndpoint: URL? = nil
+    // Where a deleted account is also removed from Apple and RevenueCat: Pixlo's server revokes the
+    // Sign in with Apple token and deletes the RevenueCat customer, which both need secret keys the app
+    // can't hold. Without a server, deleting removes the account from this phone only.
+    nonisolated static var deletionEndpoint: URL? { Legal.serverURL?.appending(path: "delete-account") }
 
     private let defaults: UserDefaults
 
@@ -101,9 +101,11 @@ final class Account {
     func deleteAccount() async throws {
         guard let provider, let userID else { return }
         if let endpoint = Self.deletionEndpoint {
-            // Revoking needs a fresh authorization code, so Apple asks the person to confirm once more.
-            let code = provider == .apple ? try await AppleReauthorization().code() : nil
-            try await Self.requestDeletion(at: endpoint, provider: provider, userID: userID, appleCode: code)
+            // The server checks the request comes from this person: for Apple with a fresh authorization
+            // code (Apple asks the person to confirm once more), for Google with the sign-in's id token.
+            let proof = provider == .apple ? ["authorizationCode": try await AppleReauthorization().code()]
+                                           : ["idToken": try await Self.googleIDToken()]
+            try await Self.requestDeletion(at: endpoint, provider: provider, userID: userID, proof: proof)
         }
         name = nil
         email = nil
@@ -112,12 +114,24 @@ final class Account {
         await signOut()
     }
 
-    private static func requestDeletion(at endpoint: URL, provider: Provider, userID: String, appleCode: String?) async throws {
+    private static func googleIDToken() async throws -> String {
+        guard let clientID = googleClientID else { throw AccountError.googleNotSetUp }
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+        let user: GIDGoogleUser
+        if let current = GIDSignIn.sharedInstance.currentUser {
+            user = current
+        } else {
+            user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+        }
+        guard let token = try await user.refreshTokensIfNeeded().idToken?.tokenString else { throw AccountError.unexpected }
+        return token
+    }
+
+    private static func requestDeletion(at endpoint: URL, provider: Provider, userID: String, proof: [String: String]) async throws {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body = ["provider": provider.rawValue, "userID": userID, "appUserID": "\(provider.rawValue):\(userID)"]
-        body["authorizationCode"] = appleCode
+        let body = ["provider": provider.rawValue, "userID": userID].merging(proof) { current, _ in current }
         request.httpBody = try JSONEncoder().encode(body)
         let (_, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw AccountError.deletionFailed }
