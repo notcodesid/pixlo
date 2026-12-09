@@ -4,6 +4,7 @@ import argparse
 from math import cos, pi, sin, sqrt
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, Popen, run
+from tempfile import NamedTemporaryFile
 from urllib.request import urlretrieve
 import wave
 
@@ -229,25 +230,32 @@ def render(out, font):
     video = out / "pixlo-v3-geometry.mp4"
     write_score(score)
     sheet = base_frame()
-    with Popen(
-        [*FFMPEG, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
-         "-r", str(FPS), "-i", "pipe:0", "-i", str(score), "-c:v", "libx264",
-         "-threads", "2", "-preset", "fast", "-crf", "17", "-vf", "setsar=1", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(video)],
-        stdin=PIPE, stdout=DEVNULL,
-    ) as encoder:
-        for path, (_, _, start), guide in zip(assets, STOCK, (thirds, spiral, horizon)):
-            for frame in clip_frames(path, start, guide, sheet):
+    with NamedTemporaryFile(dir=out, prefix=f".{video.stem}-", suffix=".partial.mp4",
+                            delete=False) as temp:
+        partial = Path(temp.name)
+    try:
+        with Popen(
+            [*FFMPEG, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+             "-r", str(FPS), "-i", "pipe:0", "-i", str(score), "-c:v", "libx264",
+             "-threads", "2", "-preset", "fast", "-crf", "17", "-vf", "setsar=1", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(partial)],
+            stdin=PIPE, stdout=DEVNULL,
+        ) as encoder:
+            for path, (_, _, start), guide in zip(assets, STOCK, (thirds, spiral, horizon)):
+                for frame in clip_frames(path, start, guide, sheet):
+                    encoder.stdin.write(frame.tobytes())
+            for frame in end_frames(font):
                 encoder.stdin.write(frame.tobytes())
-        for frame in end_frames(font):
-            encoder.stdin.write(frame.tobytes())
-        encoder.stdin.close()
-        if encoder.wait():
-            raise RuntimeError(f"Could not encode {video}")
+            encoder.stdin.close()
+            if encoder.wait():
+                raise RuntimeError(f"Could not encode {video}")
 
-    for name, timestamp in [("01-thirds", 3.5), ("02-spiral", 10.875), ("03-horizon", 17.2)]:
-        run([*FFMPEG, "-y", "-ss", str(timestamp), "-i", str(video), "-frames:v", "1",
-             "-threads", "1", str(out / f"{name}.png")], check=True)
+        for name, timestamp in [("01-thirds", 3.5), ("02-spiral", 10.875), ("03-horizon", 17.2)]:
+            run([*FFMPEG, "-y", "-ss", str(timestamp), "-i", str(partial), "-frames:v", "1",
+                 "-threads", "1", str(out / f"{name}.png")], check=True)
+        partial.replace(video)
+    finally:
+        partial.unlink(missing_ok=True)
     print(video)
 
 
