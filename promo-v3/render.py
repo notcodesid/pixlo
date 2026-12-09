@@ -4,7 +4,6 @@ import argparse
 from math import cos, pi, sin, sqrt
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, Popen, run
-from tempfile import NamedTemporaryFile
 from urllib.request import urlretrieve
 import wave
 
@@ -230,9 +229,8 @@ def render(out, font):
     video = out / "pixlo-v3-geometry.mp4"
     write_score(score)
     sheet = base_frame()
-    with NamedTemporaryFile(dir=out, prefix=f".{video.stem}-", suffix=".partial.mp4",
-                            delete=False) as temp:
-        partial = Path(temp.name)
+    partial = video.with_suffix(".partial.mp4")
+    partial.unlink(missing_ok=True)
     try:
         with Popen(
             [*FFMPEG, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
