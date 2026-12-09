@@ -3,17 +3,50 @@ import Photos
 import SwiftUI
 
 // Shown once, before the camera: what Pixlo does, in four pages drawn like the app icon, blue crayon
-// on white paper. The small cameras on the pages sit in a phone, dark like the real screen and in
+// on white paper. The first opens on a wall of photos the camera pulls back from, with the welcome
+// coming in once they settle. The small cameras on the pages sit in a phone, dark like the real screen and in
 // its colors, so what's taught here is what's seen there. The last page asks for the camera and for Photos, so
 // neither prompt gets in the way of the first shot.
 struct IntroScreen: View {
     let onDone: () -> Void
     @State private var page = 0
     @State private var isAsking = false
+    @State private var isRevealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isLast: Bool { page == IntroPage.allCases.count - 1 }
 
     var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.white.ignoresSafeArea()
+            if page == 0 {
+                PhotoWall()
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                // The photos fade to white behind the welcome and the button.
+                LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
+                                       .init(color: .white.opacity(0.9), location: 0.36),
+                                       .init(color: .white, location: 0.55)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 440)
+                    .opacity(isRevealed ? 1 : 0)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+            pages
+        }
+        .animation(.easeInOut(duration: 0.35), value: page == 0)
+        .animation(.easeOut(duration: 0.6), value: isRevealed)
+        .task {
+            // The welcome comes in once the photos have settled.
+            if !reduceMotion { try? await Task.sleep(for: .seconds(PhotoWall.settleTime - 0.3)) }
+            isRevealed = true
+        }
+    }
+
+    private var pages: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
@@ -26,11 +59,13 @@ struct IntroScreen: View {
             }
             TabView(selection: $page) {
                 ForEach(IntroPage.allCases, id: \.rawValue) { item in
-                    IntroPageView(page: item, isCurrent: item.rawValue == page).tag(item.rawValue)
+                    IntroPageView(page: item, isCurrent: item.rawValue == page)
+                        .opacity(item == .welcome && !isRevealed ? 0 : 1)
+                        .tag(item.rawValue)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            dots.padding(.vertical, 18)
+            dots.padding(.vertical, 18).opacity(isRevealed ? 1 : 0)
             Button {
                 if isLast { Task { await allow() } } else { withAnimation { page += 1 } }
             } label: {
@@ -44,14 +79,14 @@ struct IntroScreen: View {
                 .overlay { DoodleRect(seed: 7).stroke(Intro.ink, style: Intro.line) }
                 .contentShape(Rectangle())
             }
-            .disabled(isAsking)
+            .opacity(isRevealed ? 1 : 0)
+            .disabled(isAsking || !isRevealed)
             .accessibilityIdentifier("introNextButton")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 24)
         .padding(.bottom, 12)
         .foregroundStyle(Intro.ink)
-        .background(Color.white.ignoresSafeArea())
         .preferredColorScheme(.light)
     }
 
@@ -87,6 +122,7 @@ struct IntroScreen: View {
 private enum Intro {
     // The app icon's blue.
     static let ink = Color(red: 0, green: 49.0 / 255, blue: 226.0 / 255)
+    static let text = Color(red: 0x0B / 255, green: 0x1A / 255, blue: 0x4A / 255)
     static let line = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
     static let thin = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
 }
@@ -105,7 +141,7 @@ private enum IntroPage: Int, CaseIterable {
 
     var text: String {
         switch self {
-        case .welcome: "A camera that helps you frame the shot. It shows where your subject looks best, and tells you when it's lined up."
+        case .welcome: "Pixlo helps you frame every shot. It shows where your subject looks best, and tells you when it's lined up."
         case .guide: "The orange box is your subject. The corners are where it looks best. Point the phone the way the arrow shows until the corners turn green."
         case .compositions: "Tap Auto at the top to switch between rule of thirds, golden ratio, golden spiral, diagonals and centered. Pixlo also places horizons, leading lines, symmetry and reflections."
         case .permissions: "The camera, to take photos, and Photos, to save them. Pixlo doesn't send your photos anywhere."
@@ -121,7 +157,7 @@ private struct IntroPageView: View {
         VStack(spacing: 20) {
             Group {
                 switch page {
-                case .welcome: Image("Logo").resizable().scaledToFit().frame(maxWidth: 330)
+                case .welcome: Color.clear
                 case .guide: GuideDrawing(isCurrent: isCurrent)
                 case .compositions: CompositionDrawing(isCurrent: isCurrent)
                 case .permissions: PermissionDrawing().scaleEffect(1.25)
@@ -130,9 +166,7 @@ private struct IntroPageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityHidden(true)
             VStack(spacing: 10) {
-                Text(page.title)
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
+                title.accessibilityAddTraits(.isHeader)
                 Text(page.text)
                     .font(.body)
                     .foregroundStyle(Color(white: 0.25))
@@ -141,6 +175,42 @@ private struct IntroPageView: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    // The welcome says "Welcome to Pixlo", with Pixlo underlined twice by hand; the others their title.
+    @ViewBuilder private var title: some View {
+        if page == .welcome {
+            HStack(spacing: 0) {
+                Text("Welcome to ").foregroundStyle(Intro.text)
+                Text("Pixlo")
+                    .overlay(alignment: .bottom) {
+                        DoodleUnderline()
+                            .stroke(Intro.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .frame(height: 10)
+                            .offset(y: 9)
+                    }
+            }
+            .font(.system(size: 30, weight: .heavy))
+            .tracking(-0.6)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.bottom, 6)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(page.title).font(.title2.bold())
+        }
+    }
+}
+
+// Two quick strokes under a word, the second shorter, like a pen underlining twice.
+private struct DoodleUnderline: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addDoodleLine(from: CGPoint(x: rect.minX - 2, y: rect.minY + rect.height * 0.4),
+                           to: CGPoint(x: rect.maxX + 2, y: rect.minY + rect.height * 0.2), seed: 2.2)
+        path.addDoodleLine(from: CGPoint(x: rect.minX + rect.width * 0.1, y: rect.maxY),
+                           to: CGPoint(x: rect.maxX - rect.width * 0.08, y: rect.maxY - rect.height * 0.1), seed: 5.1)
+        return path
     }
 }
 
