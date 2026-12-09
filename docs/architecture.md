@@ -90,11 +90,15 @@ None of this has been checked on live camera frames. Which way the motion sensor
 
 ## Pixlo Pro
 
-Pro is one RevenueCat entitlement, `pixlo_pro`, unlocked by any of three products: Weekly (`weekly`), Monthly (`monthly`) and Lifetime (`lifetime`, a one-time purchase). The products, the entitlement, the current offering that groups them, and the paywall's design are all set up in the RevenueCat dashboard, so prices and plans change there without a release. The SDK comes from the `purchases-ios-spm` Swift package (`RevenueCat` and `RevenueCatUI`).
+Pro is one RevenueCat entitlement, `pixlo_pro`, unlocked by any of three products: Weekly (`weekly`), Monthly (`monthly`) and Lifetime (`lifetime`, a one-time purchase). The products, the entitlement and the current offering that groups them are set up in the RevenueCat dashboard, so prices and plans change there without a release. The paywall's design is in the app. The SDK comes from the `purchases-ios-spm` Swift package (`RevenueCat` and `RevenueCatUI`).
 
 `Subscriptions` configures the SDK at launch with StoreKit 2, then follows `customerInfoStream` for as long as the app runs and refetches customer info whenever the app becomes active. `isPro` is whether the entitlement is active. Debug builds use the Test Store key, whose purchases are simulated and never charged. The SDK crashes a Release build configured with a Test Store key on purpose, so Release has no key until the project's Apple key (`appl_…`) is set; without one, the SDK isn't configured and the Pro button is hidden.
 
-The Pro button sits left of the shutter. Without Pro it opens RevenueCat's paywall for the current offering, which makes the purchase or restore and shows its own errors, and closes once Pro is active. With Pro it opens the Customer Center, where the customer can see their plan, restore, change or cancel it, or ask for a refund. No feature is held back for Pro yet.
+The free plan is 10 photos in all, not per day. `FreePhotos` counts each photo saved to the library while the limit applies (purchases work in this build and there's no Pro), and keeps the count in `UserDefaults`, so deleting the app resets it. After the 10th photo is saved the paywall opens; after that, the shutter opens the paywall instead of taking a photo. Pro removes the limit.
+
+`PaywallScreen` is Pixlo's own SwiftUI paywall, drawn in the app's doodle style: a pile of bundled sample prints (Unsplash photos, in `Assets.xcassets/Paywall`), the weekly, monthly and lifetime plans as hand-drawn cards with handwritten notes in Caveat (SIL Open Font License, `Resources/Fonts`), and a buy button. Plans, prices, the monthly plan's saving over weekly and its price per day come from the current offering's packages. It buys and restores through `Subscriptions`, shows RevenueCat's errors as alerts, and closes once Pro is active. Its words follow the count: "You've used all 10" once they're gone, else how many are left. Terms links to Apple's standard licence agreement; the Privacy link shows once `PaywallScreen.privacyURL` is set.
+
+The Pro button sits left of the shutter. Without Pro it opens the paywall. With Pro it opens RevenueCat's Customer Center, where the customer can see their plan, restore, change or cancel it, or ask for a refund.
 
 ## Current limits
 

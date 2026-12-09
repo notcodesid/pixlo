@@ -1,8 +1,7 @@
-import RevenueCat
 import RevenueCatUI
 import SwiftUI
 
-// The camera's Pro button. Without Pro it opens the RevenueCat paywall; with Pro, the Customer Center,
+// The camera's Pro button. Without Pro it opens the paywall; with Pro, RevenueCat's Customer Center,
 // where the customer can see their plan, restore, change or cancel it, or ask for a refund.
 struct ProButton: View {
     @Environment(Subscriptions.self) private var subscriptions
@@ -23,24 +22,8 @@ struct ProButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(subscriptions.isPro ? "Pixlo Pro" : "Get Pixlo Pro")
         .accessibilityIdentifier("proButton")
-        .sheet(isPresented: $showsPaywall) {
-            // Shows the paywall of the current offering, as designed in the dashboard. It makes the
-            // purchase or restore itself and shows its own errors; the new customer info also reaches
-            // `Subscriptions` through its stream.
-            PaywallView(displayCloseButton: true)
-                .onPurchaseCompleted { info in
-                    if info.entitlements[Subscriptions.entitlementID]?.isActive == true { showsPaywall = false }
-                }
-                .onRestoreCompleted { info in
-                    if info.entitlements[Subscriptions.entitlementID]?.isActive == true { showsPaywall = false }
-                }
-                .onPurchaseFailure { error in
-                    print("[Subscriptions] Purchase failed: \(Subscriptions.message(for: error) ?? "cancelled")")
-                }
-                .onRestoreFailure { error in
-                    print("[Subscriptions] Restore failed: \(Subscriptions.message(for: error) ?? "cancelled")")
-                }
-        }
+        // Pixlo's own paywall; it closes itself once Pro is active.
+        .fullScreenCover(isPresented: $showsPaywall) { PaywallScreen() }
         .presentCustomerCenter(isPresented: $showsCustomerCenter)
     }
 }

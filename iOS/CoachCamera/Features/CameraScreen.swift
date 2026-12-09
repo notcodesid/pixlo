@@ -3,6 +3,8 @@ import SwiftUI
 struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(Subscriptions.self) private var subscriptions
+    @Environment(FreePhotos.self) private var freePhotos
+    @State private var showsPaywall = false
     @State private var model = CameraModel()
     @State private var showsGrid = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
@@ -56,6 +58,18 @@ struct CameraScreen: View {
             guard !Task.isCancelled, model.showsSavedMessage else { return }
             model.showsSavedMessage = false
         }
+        .onChange(of: model.savedCount) {
+            guard isLimited else { return }
+            freePhotos.recordSaved()
+            // The 10th free photo is saved: let its "Saved" show, then offer Pro.
+            if freePhotos.isUsedUp {
+                Task {
+                    try? await Task.sleep(for: .seconds(0.8))
+                    showsPaywall = true
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showsPaywall) { PaywallScreen() }
         .sensoryFeedback(.selection, trigger: showsGrid)
         .sensoryFeedback(.selection, trigger: model.composition)
         .sensoryFeedback(.selection, trigger: model.lens.zoom)
@@ -163,7 +177,8 @@ struct CameraScreen: View {
                 ZStack { if subscriptions.isAvailable { ProButton() } }.frame(width: 44, height: 44)
                 Spacer()
                 ShutterButton(model: model, isSaving: model.activity == .saving) {
-                    Task { await model.takePhoto() }
+                    // After the 10 free photos, the shutter opens the paywall instead.
+                    if isLimited && freePhotos.isUsedUp { showsPaywall = true } else { Task { await model.takePhoto() } }
                 }
                 .disabled(!canCapture)
                 Spacer()
@@ -209,6 +224,9 @@ struct CameraScreen: View {
         .accessibilityValue(model.lens.isFront ? "Front" : "Back")
         .accessibilityIdentifier("flipButton")
     }
+
+    // Whether the free plan's 10-photo limit applies: purchases work in this build and there's no Pro.
+    private var isLimited: Bool { subscriptions.isAvailable && !subscriptions.isPro }
 
     private var canCapture: Bool {
         model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
@@ -656,4 +674,4 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen().environment(Subscriptions()) }
+#Preview("Camera") { CameraScreen().environment(Subscriptions()).environment(FreePhotos()) }

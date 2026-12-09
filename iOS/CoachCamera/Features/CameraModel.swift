@@ -53,6 +53,8 @@ final class CameraModel {
     // Something else has the camera for now, like a call.
     private(set) var isInterrupted = false
     var pendingPhoto: Data?
+    /// Photos saved to the library since launch; goes up by one with each, for the free plan's count.
+    private(set) var savedCount = 0
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -353,6 +355,7 @@ final class CameraModel {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
         pendingPhoto = nil
+        savedCount += 1
         showsSavedMessage = true
     }
 }

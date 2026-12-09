@@ -6,6 +6,7 @@ struct CoachCameraApp: App {
     // The intro is shown until it has been seen through or skipped once.
     @AppStorage("hasSeenIntro") private var hasSeenIntro = false
     @State private var subscriptions: Subscriptions
+    @State private var freePhotos = FreePhotos()
 
     init() {
         // RevenueCat is configured before anything reads it.
@@ -24,6 +25,7 @@ struct CoachCameraApp: App {
             }
             .animation(.easeInOut(duration: 0.3), value: hasSeenIntro)
             .environment(subscriptions)
+            .environment(freePhotos)
             .task { await subscriptions.observe() }
             .task(id: scenePhase) {
                 if scenePhase == .active { await subscriptions.refresh() }

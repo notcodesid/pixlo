@@ -2,8 +2,8 @@ import Foundation
 import RevenueCat
 
 // Pixlo Pro through RevenueCat. The products (weekly, monthly, lifetime), the `pixlo_pro` entitlement
-// they unlock, the offering that groups them, and the paywall's design all live in the RevenueCat
-// dashboard; the app only asks whether the entitlement is active.
+// they unlock and the offering that groups them live in the RevenueCat dashboard; the app asks whether
+// the entitlement is active and draws its own paywall (`PaywallScreen`) from the offering's prices.
 @MainActor @Observable
 final class Subscriptions {
     nonisolated static let entitlementID = "pixlo_pro"
@@ -60,6 +60,12 @@ final class Subscriptions {
             // The cached value stays; the stream delivers the next one.
             print("[Subscriptions] Couldn't refresh customer info: \(Self.message(for: error) ?? "cancelled")")
         }
+    }
+
+    /// The current offering from the dashboard, with the weekly, monthly and lifetime packages and their
+    /// App Store prices. RevenueCat caches it, so this is quick after the first time.
+    func currentOffering() async throws -> Offering? {
+        try await Purchases.shared.offerings().current
     }
 
     /// Buys a package from the current offering, for any purchase made outside the RevenueCat paywall.
