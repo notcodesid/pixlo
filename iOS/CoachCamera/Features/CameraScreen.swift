@@ -4,6 +4,8 @@ struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(Subscriptions.self) private var subscriptions
     @Environment(FreePhotos.self) private var freePhotos
+    @Environment(Account.self) private var account
+    @Environment(GalleryStore.self) private var gallery
     @State private var showsPaywall = false
     @State private var model = CameraModel()
     @State private var showsGrid = false
@@ -23,7 +25,10 @@ struct CameraScreen: View {
                     HStack {
                         compositionButton
                         Spacer()
-                        gridButton
+                        HStack(spacing: 4) {
+                            if subscriptions.isAvailable { ProButton() }
+                            gridButton
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -44,6 +49,9 @@ struct CameraScreen: View {
         }
         // Like the system camera, the screen stays on while the viewfinder runs.
         .onChange(of: model.ready, initial: true) { _, ready in UIApplication.shared.isIdleTimerDisabled = ready }
+        // Signing out or deleting the account, from the gallery, turns the camera off before the
+        // sign-up screen replaces it.
+        .onChange(of: account.isSignedIn) { _, signedIn in if !signedIn { model.stop() } }
         .task { await model.trackSubjects() }
         .task { await model.trackInterruptions() }
         .task(id: focusPoint) {
@@ -57,6 +65,11 @@ struct CameraScreen: View {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, model.showsSavedMessage else { return }
             model.showsSavedMessage = false
+        }
+        .task {
+            model.onSaved = { [gallery] data, rule in
+                Task { await gallery.add(data, rule: rule) }
+            }
         }
         .onChange(of: model.savedCount) {
             guard isLimited else { return }
@@ -170,11 +183,11 @@ struct CameraScreen: View {
         VStack(spacing: 14) {
             HintView(model: model)
             if model.lens.zooms.count > 1 { ZoomControl(model: model) }
-            // The flip button sits right of the shutter, balanced on the left by Pixlo Pro where this
-            // build offers it, else an empty slot.
+            // Like the system camera: the last photo left of the shutter, which opens the gallery, and
+            // the flip button right of it.
             HStack {
                 Spacer()
-                ZStack { if subscriptions.isAvailable { ProButton() } }.frame(width: 44, height: 44)
+                LastPhotoButton()
                 Spacer()
                 ShutterButton(model: model, isSaving: model.activity == .saving) {
                     // After the 10 free photos, the shutter opens the paywall instead.
@@ -674,4 +687,6 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen().environment(Subscriptions()).environment(FreePhotos()) }
+#Preview("Camera") {
+    CameraScreen().environment(Subscriptions()).environment(FreePhotos()).environment(Account()).environment(GalleryStore())
+}

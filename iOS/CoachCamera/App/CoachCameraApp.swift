@@ -9,6 +9,7 @@ struct CoachCameraApp: App {
     @State private var subscriptions: Subscriptions
     @State private var freePhotos = FreePhotos()
     @State private var account = Account()
+    @State private var gallery = GalleryStore()
 
     init() {
         // RevenueCat is configured before anything reads it.
@@ -33,9 +34,13 @@ struct CoachCameraApp: App {
             .environment(subscriptions)
             .environment(freePhotos)
             .environment(account)
+            .environment(gallery)
             // Google's sign-in sheet returns to the app through its URL scheme.
             .onOpenURL { url in _ = GIDSignIn.sharedInstance.handle(url) }
-            .task { await account.checkAppleCredential() }
+            .task {
+                account.watchAppleRevocation()
+                await account.checkAppleCredential()
+            }
             .task { await subscriptions.observe() }
             .task(id: scenePhase) {
                 if scenePhase == .active { await subscriptions.refresh() }

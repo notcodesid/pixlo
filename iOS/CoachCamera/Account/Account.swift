@@ -22,6 +22,9 @@ final class Account {
     private(set) var userID: String?
 
     var isSignedIn: Bool { userID != nil }
+    // Said on the sign-up screen after the account was deleted.
+    var notice: String?
+    @ObservationIgnored private var revocationObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -66,6 +69,19 @@ final class Account {
 
     /// Signs out when the person has stopped using Sign in with Apple for Pixlo, in Settings.
     /// Run at launch; a check that can't be made leaves the account as it is.
+    // Also signs out if that happens while Pixlo is open.
+    func watchAppleRevocation() {
+        guard revocationObserver == nil else { return }
+        revocationObserver = NotificationCenter.default.addObserver(
+            forName: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.provider == .apple else { return }
+                Task { await self.signOut() }
+            }
+        }
+    }
+
     func checkAppleCredential() async {
         guard provider == .apple, let userID else { return }
         let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: userID)
@@ -79,6 +95,37 @@ final class Account {
         defaults.removeObject(forKey: Self.providerKey)
         defaults.removeObject(forKey: Self.userKey)
         if Purchases.isConfigured, !Purchases.shared.isAnonymous { _ = try? await Purchases.shared.logOut() }
+    }
+
+    // Deletes the account. Pixlo keeps it only on this iPhone, so that's where it's erased, and the
+    // purchases go back to an anonymous RevenueCat customer, as before signing in; Pro bought with this
+    // Apple Account comes back with Restore. A Google account is also disconnected, which takes back the
+    // access Pixlo was given there. Apple keeps its own list of the apps an Apple ID signs in to, which
+    // the person changes in Settings: removing Pixlo from it from the app would need a server holding a
+    // Sign in with Apple key.
+    func deleteAccount() async {
+        guard let provider else { return }
+        var googleUnreachable = false
+        if provider == .google {
+            do { try await GIDSignIn.sharedInstance.disconnect() } catch { googleUnreachable = true }
+        }
+        await signOut()
+        switch provider {
+        case .apple:
+            notice = "Your Pixlo account is deleted. To also remove Pixlo from your Apple ID, open Settings, tap your name, then Sign in with Apple."
+        case .google where googleUnreachable:
+            notice = "Your Pixlo account is deleted from this iPhone, but Google couldn't be reached. You can remove Pixlo's access at myaccount.google.com, under Security."
+        case .google:
+            notice = "Your Pixlo account is deleted, and Pixlo no longer has access to your Google account."
+        }
+    }
+
+    var providerName: String {
+        switch provider {
+        case .apple: "Apple"
+        case .google: "Google"
+        case nil: ""
+        }
     }
 
     private func signedIn(_ provider: Provider, userID: String) async {

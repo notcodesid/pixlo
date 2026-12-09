@@ -45,9 +45,13 @@ struct SignUpScreen: View {
             if !reduceMotion { try? await Task.sleep(for: .seconds(PhotoWall.settleTime - 0.3)) }
             isRevealed = true
         }
-        .alert("Pixlo", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("OK") { message = nil }
-        } message: { Text(message ?? "") }
+        // Sign-in errors, and the note after an account was deleted.
+        .alert(account.notice != nil ? "Account deleted" : "Pixlo", isPresented: Binding(
+            get: { message != nil || account.notice != nil },
+            set: { if !$0 { (message, account.notice) = (nil, nil) } }
+        )) {
+            Button("OK") { (message, account.notice) = (nil, nil) }
+        } message: { Text(account.notice ?? message ?? "") }
     }
 
     private var heading: some View {

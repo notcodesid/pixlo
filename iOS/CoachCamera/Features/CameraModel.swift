@@ -55,6 +55,12 @@ final class CameraModel {
     var pendingPhoto: Data?
     /// Photos saved to the library since launch; goes up by one with each, for the free plan's count.
     private(set) var savedCount = 0
+    // Called with each photo once it's in the Photos app, and the composition it was framed with, for
+    // Pixlo's own gallery.
+    @ObservationIgnored var onSaved: ((Data, String?) -> Void)?
+    // The composition when the shutter was pressed, which the guide may have moved on from by the
+    // time the photo is saved.
+    private var pendingRule: String?
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -338,6 +344,7 @@ final class CameraModel {
         defer { activity = .idle }
         do {
             // Saved exactly as the camera delivered it: no crop and no second compression.
+            pendingRule = style
             pendingPhoto = try await camera.capture()
             try await savePendingPhoto()
         } catch { report(error) }
@@ -354,6 +361,7 @@ final class CameraModel {
     private func savePendingPhoto() async throws {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
+        onSaved?(data, pendingRule)
         pendingPhoto = nil
         savedCount += 1
         showsSavedMessage = true
