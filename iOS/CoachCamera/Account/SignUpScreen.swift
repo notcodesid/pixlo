@@ -20,10 +20,12 @@ struct SignUpScreen: View {
                                    .init(color: Welcome.deep.opacity(0.85), location: 0.4),
                                    .init(color: Welcome.deep, location: 0.62)],
                            startPoint: .top, endPoint: .bottom)
-                .frame(height: 440)
+                .frame(height: 480)
+                // Anchored to the screen's real bottom, under the home indicator too.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea()
                 .opacity(isRevealed ? 1 : 0)
                 .animation(.easeOut(duration: 0.6), value: isRevealed)
-                .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
             VStack(spacing: 12) {
                 heading.revealed(isRevealed, order: 1)
