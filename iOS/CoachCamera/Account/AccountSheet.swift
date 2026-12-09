@@ -51,7 +51,9 @@ struct AccountSheet: View {
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
-                    if subscriptions.isAvailable {
+                    // Pro offers Manage. On the free plan the paywall only opens once all 10 photos are used,
+                    // so Get Pro shows from then on.
+                    if subscriptions.isAvailable && (subscriptions.isPro || freePhotos.isUsedUp) {
                         Button(subscriptions.isPro ? "Manage" : "Get Pro") {
                             if subscriptions.isPro { showsCustomerCenter = true } else { showsPaywall = true }
                         }

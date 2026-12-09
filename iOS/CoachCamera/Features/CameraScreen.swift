@@ -25,10 +25,7 @@ struct CameraScreen: View {
                     HStack {
                         compositionButton
                         Spacer()
-                        HStack(spacing: 4) {
-                            if subscriptions.isAvailable { ProButton() }
-                            gridButton
-                        }
+                        gridButton
                     }
                 }
                 .padding(.horizontal, 8)
