@@ -11,6 +11,8 @@ struct CameraScreen: View {
     @Environment(FreePhotos.self) private var freePhotos
     @Environment(GalleryStore.self) private var gallery
     @State private var showsPaywall = false
+    // Until the corners first turn green (or a photo is taken), a note on the card says how.
+    @AppStorage("hasLinedUpOnce") private var hasLinedUpOnce = false
     @State private var model = CameraModel()
     @State private var showsCompositions = false
     // The white flash on the card when a photo is taken.
@@ -74,6 +76,8 @@ struct CameraScreen: View {
                 Task { await gallery.add(data, rule: rule) }
             }
         }
+        .onChange(of: model.hint) { _, hint in if hint == .linedUp { hasLinedUpOnce = true } }
+        .animation(.easeOut(duration: 0.3), value: showsFirstShotNote)
         .onChange(of: model.savedCount) {
             guard isLimited else { return }
             freePhotos.recordSaved()
@@ -118,6 +122,7 @@ struct CameraScreen: View {
                 LevelOverlay(model: model).frame(height: 44).padding(.top, 8)
                 Spacer(minLength: 0)
                 if model.pendingPhoto != nil { saveActions.padding(.bottom, 10) }
+                if showsFirstShotNote { firstShotNote.padding(.bottom, 4).transition(.opacity) }
                 HStack {
                     compositionButton
                     Spacer()
@@ -188,6 +193,23 @@ struct CameraScreen: View {
         .accessibilityValue(model.composition.title)
         .accessibilityHint(showsCompositions ? "Hides the compositions" : "Shows the compositions")
         .accessibilityIdentifier("compositionButton")
+    }
+
+    private var showsFirstShotNote: Bool {
+        !hasLinedUpOnce && model.savedCount == 0 && model.hint != nil && model.hint != .linedUp
+    }
+
+    // Taught here rather than in the intro: what the arrow and the corners mean, in the app's handwriting.
+    private var firstShotNote: some View {
+        Text("follow the arrow until the corners turn green")
+            .font(.custom("Caveat-Bold", fixedSize: 21))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.pixloBlue, in: Capsule())
+            .rotationEffect(.degrees(-2))
+            .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+            .accessibilityLabel("Point the phone the way the arrow shows until the corners turn green")
     }
 
     private var flipButton: some View {

@@ -86,7 +86,7 @@ None of this has been checked on live camera frames. Which way the motion sensor
 
 ## Intro
 
-`IntroScreen` is shown once, before the camera, until it has been seen through or skipped (`hasSeenIntro` in user defaults). Four pages, drawn like the app icon in blue on white: what Pixlo is, how the guide works, the compositions, and the two permissions. The small camera screens on the pages sit inside a drawn phone, laid out like the real screen and in its colors, and they move between their two states unless Reduce Motion is on. The last page asks for the camera and for adding to Photos, so neither prompt interrupts the first shot.
+`IntroScreen` is shown once, before the camera (`hasSeenIntro` in user defaults). It is one page: `PhotoWall` draws 40 bundled sample photos (Unsplash, in `Assets.xcassets/Welcome`) as a wall the camera pulls back from over 3.6 seconds, in one `Canvas` driven by a `TimelineView` that stops once the photos settle (with Reduce Motion it starts settled). Then "Welcome to Pixlo", underlined by hand, a line on what Pixlo does, and Start fade in over a white fade. Start asks for the camera and for adding to Photos, then opens the camera whatever the answers. How to line up a shot is taught on the camera: until the corners first turn green or a photo is taken (`hasLinedUpOnce`), a handwritten note above the hint says "follow the arrow until the corners turn green".
 
 ## Pixlo Pro
 
