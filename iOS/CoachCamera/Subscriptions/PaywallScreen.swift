@@ -315,6 +315,7 @@ private struct PointerNote: View {
                 .font(Paywall.hand(19))
                 .foregroundStyle(Paywall.ink)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .rotationEffect(.degrees(angle))
             PointerArrow()
                 .stroke(Paywall.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
