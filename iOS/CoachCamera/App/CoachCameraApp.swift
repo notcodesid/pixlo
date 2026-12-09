@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 
 @main
@@ -7,6 +8,7 @@ struct CoachCameraApp: App {
     @AppStorage("hasSeenIntro") private var hasSeenIntro = false
     @State private var subscriptions: Subscriptions
     @State private var freePhotos = FreePhotos()
+    @State private var account = Account()
 
     init() {
         // RevenueCat is configured before anything reads it.
@@ -17,15 +19,23 @@ struct CoachCameraApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if hasSeenIntro {
+                // Sign up first, then the intro once, then the camera.
+                if !account.isSignedIn {
+                    SignUpScreen().transition(.opacity)
+                } else if hasSeenIntro {
                     CameraScreen().transition(.opacity)
                 } else {
                     IntroScreen { hasSeenIntro = true }.transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: hasSeenIntro)
+            .animation(.easeInOut(duration: 0.3), value: account.isSignedIn)
             .environment(subscriptions)
             .environment(freePhotos)
+            .environment(account)
+            // Google's sign-in sheet returns to the app through its URL scheme.
+            .onOpenURL { url in _ = GIDSignIn.sharedInstance.handle(url) }
+            .task { await account.checkAppleCredential() }
             .task { await subscriptions.observe() }
             .task(id: scenePhase) {
                 if scenePhase == .active { await subscriptions.refresh() }

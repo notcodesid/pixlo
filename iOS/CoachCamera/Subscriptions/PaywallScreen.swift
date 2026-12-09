@@ -15,11 +15,6 @@ struct PaywallScreen: View {
     @State private var isBusy = false
     @State private var message: String?
 
-    // Terms of Use: Apple's standard licence agreement, which applies when an app doesn't have its own.
-    private static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
-    // Pixlo's privacy policy. Set it before release: the App Store asks for it next to subscriptions.
-    private static let privacyURL: URL? = nil
-
     private var picked: Plan? { plans.first { $0.id == pickedID } }
 
     var body: some View {
@@ -133,8 +128,8 @@ struct PaywallScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 22) {
                 Button("Restore") { Task { await restore() } }.disabled(isBusy)
-                Link("Terms", destination: Self.termsURL)
-                if let privacyURL = Self.privacyURL { Link("Privacy", destination: privacyURL) }
+                Link("Terms", destination: Legal.termsURL)
+                if let privacyURL = Legal.privacyURL { Link("Privacy", destination: privacyURL) }
             }
             .font(.system(size: 12))
             .foregroundStyle(Paywall.gray)
