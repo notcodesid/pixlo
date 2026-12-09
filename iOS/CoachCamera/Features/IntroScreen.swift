@@ -3,8 +3,8 @@ import Photos
 import SwiftUI
 
 // Shown once, before the camera: what Pixlo does, in four pages drawn like the app icon, blue crayon
-// on white paper. The small cameras on the pages are dark like the real screen and use its colors, so
-// what's taught here is what's seen there. The last page asks for the camera and for Photos, so
+// on white paper. The small cameras on the pages sit in a phone, dark like the real screen and in
+// its colors, so what's taught here is what's seen there. The last page asks for the camera and for Photos, so
 // neither prompt gets in the way of the first shot.
 struct IntroScreen: View {
     let onDone: () -> Void
@@ -144,48 +144,95 @@ private struct IntroPageView: View {
     }
 }
 
-// The camera screen in small: the 3:4 picture over the hint and the shutter, in a hand-drawn frame.
-// What's drawn in the picture is placed by shares of its size.
+// The camera screen in small, inside a phone: the top bar with the composition's name, the 3:4 picture,
+// then the hint and the shutter, laid out as on the real screen. What's drawn in the picture is placed
+// by shares of its size.
 private struct SmallCamera<Picture: View>: View {
     let hint: String
     var hintAngle = 0.0
     let isLinedUp: Bool
+    // The composition button's label, which is yellow once it isn't Auto.
+    var composition = "Auto"
     @ViewBuilder let picture: (CGSize) -> Picture
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width, size = CGSize(width: width, height: width * 4 / 3)
-            VStack(spacing: 0) {
-                ZStack {
-                    Color(white: 0.17)
-                    // A little scenery: a far hill line and a sun.
-                    DoodleLine(isUpright: false, seed: 2).stroke(.white.opacity(0.22), style: Intro.thin)
-                        .frame(width: size.width, height: 2)
-                        .position(x: size.width / 2, y: size.height * 0.7)
-                    DoodleCircle(seed: 4).stroke(.white.opacity(0.22), style: Intro.thin)
-                        .frame(width: size.width * 0.13, height: size.width * 0.13)
-                        .position(x: size.width * 0.84, y: size.height * 0.2)
-                    picture(size)
+            // The phone is a little narrower than the drawing, so its buttons can stand out at the sides.
+            let total = geometry.size, edge = total.width * 0.015, phone = total.width - 2 * edge
+            let bezel = phone * 0.035, width = phone - 2 * bezel, size = CGSize(width: width, height: width * 4 / 3)
+            let shell = RoundedRectangle(cornerRadius: phone * 0.17, style: .continuous)
+            ZStack {
+                // The action and volume buttons on the left and the side button on the right, half
+                // hidden behind the phone.
+                ForEach(Array(Self.buttons.enumerated()), id: \.offset) { _, button in
+                    Capsule().fill(Color(white: 0.27))
+                        .frame(width: edge * 2, height: total.height * button.height)
+                        .position(x: button.isLeft ? edge : total.width - edge, y: total.height * button.middle)
                 }
-                .frame(width: size.width, height: size.height)
-                .clipped()
-                VStack(spacing: width * 0.03) {
-                    Image(systemName: hint)
-                        .font(.system(size: width * 0.11, weight: .semibold))
-                        .rotationEffect(.radians(hintAngle))
-                        .foregroundStyle(isLinedUp ? Color.green : .white)
+                shell.fill(Color(white: 0.07)).padding(.horizontal, edge)
+                shell.strokeBorder(Color(white: 0.4), lineWidth: 1.5).padding(.horizontal, edge)
+                VStack(spacing: 0) {
+                    topBar(width: width)
                     ZStack {
-                        DoodleCircle(seed: 1, inset: 2).stroke(isLinedUp ? Color.green : .white, style: Intro.thin)
-                        DoodleCircle(seed: 2, isClosed: true).fill(.white).padding(width * 0.03)
+                        Color(white: 0.17)
+                        // A little scenery: a far hill line and a sun.
+                        DoodleLine(isUpright: false, seed: 2).stroke(.white.opacity(0.22), style: Intro.thin)
+                            .frame(width: size.width, height: 2)
+                            .position(x: size.width / 2, y: size.height * 0.7)
+                        DoodleCircle(seed: 4).stroke(.white.opacity(0.22), style: Intro.thin)
+                            .frame(width: size.width * 0.13, height: size.width * 0.13)
+                            .position(x: size.width * 0.84, y: size.height * 0.2)
+                        picture(size)
                     }
-                    .frame(width: width * 0.2, height: width * 0.2)
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    VStack(spacing: width * 0.03) {
+                        Image(systemName: hint)
+                            .font(.system(size: width * 0.11, weight: .semibold))
+                            .rotationEffect(.radians(hintAngle))
+                            .foregroundStyle(isLinedUp ? Color.green : .white)
+                        ZStack {
+                            DoodleCircle(seed: 1, inset: 2).stroke(isLinedUp ? Color.green : .white, style: Intro.thin)
+                            DoodleCircle(seed: 2, isClosed: true).fill(.white).padding(width * 0.03)
+                        }
+                        .frame(width: width * 0.2, height: width * 0.2)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: width)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: phone * 0.135, style: .continuous))
+                .padding(.vertical, bezel)
             }
-            .background(Color.black)
-            .overlay { DoodleRect(seed: 3).stroke(Intro.ink, style: Intro.line) }
         }
-        .aspectRatio(3.0 / 5.5, contentMode: .fit)
+        // A screen as tall as an iPhone's, plus the phone around it.
+        .aspectRatio(1 / 2.02, contentMode: .fit)
+    }
+
+    // Where each button sits down the phone's side, and how long it is, as shares of its height.
+    private static var buttons: [(isLeft: Bool, middle: CGFloat, height: CGFloat)] {
+        [(true, 0.185, 0.035), (true, 0.265, 0.06), (true, 0.345, 0.06), (false, 0.3, 0.1)]
+    }
+
+    // Above the picture: the camera's island, then the composition button and the grid button.
+    private func topBar(width: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            Capsule().fill(Color(white: 0.13))
+                .frame(width: width * 0.3, height: width * 0.085)
+                .padding(.top, width * 0.035)
+            HStack {
+                Text(composition)
+                    .font(.system(size: width * 0.055, weight: .semibold))
+                    .foregroundStyle(composition == "Auto" ? Color.white.opacity(0.8) : .yellow)
+                Spacer()
+                DoodleHash().stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    .frame(width: width * 0.07, height: width * 0.07)
+            }
+            .padding(.horizontal, width * 0.06)
+            .padding(.bottom, width * 0.035)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+        .frame(height: width * 0.24)
     }
 }
 
@@ -251,9 +298,11 @@ private struct CompositionDrawing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = 0
     private let names = ["Rule of thirds", "Golden triangles", "Golden spiral"]
+    // What the composition button says for each.
+    private let buttons = ["Thirds", "Diagonal", "Spiral"]
 
     var body: some View {
-        SmallCamera(hint: "checkmark", isLinedUp: true) { size in
+        SmallCamera(hint: "checkmark", isLinedUp: true, composition: buttons[shown]) { size in
             let lines = Color.white.opacity(0.55)
             ZStack {
                 switch shown {
