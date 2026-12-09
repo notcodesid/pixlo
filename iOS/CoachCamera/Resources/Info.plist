@@ -4,6 +4,7 @@
 <key>NSCameraUsageDescription</key><string>Use your camera to frame and take photos.</string>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Save the photos you take to your photo library.</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>UIAppFonts</key><array><string>Caveat-Bold.ttf</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>

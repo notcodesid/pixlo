@@ -1,36 +1,52 @@
 import SwiftUI
 
+// The camera: the picture in a rounded card from just under the notch to the bottom row, with the
+// composition button and the flip button on it. Below it, the last photo, the shutter and the zoom.
+// The composition button shrinks the card and shows the compositions under it. The zoom button opens
+// the zoom strip, where sliding the shutter zooms; a tap on the shutter always takes the photo.
 struct CameraScreen: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(Subscriptions.self) private var subscriptions
+    @Environment(FreePhotos.self) private var freePhotos
+    @Environment(GalleryStore.self) private var gallery
+    @State private var showsPaywall = false
+    // Until the corners first turn green (or a photo is taken), a note on the card says how.
+    @AppStorage("hasLinedUpOnce") private var hasLinedUpOnce = false
     @State private var model = CameraModel()
-    @State private var showsGrid = false
+    @State private var showsCompositions = false
+    // The white flash on the card when a photo is taken.
+    @State private var flashes = false
     // Where the viewfinder was last tapped to focus, in its own coordinates, while the mark shows.
     @State private var focusPoint: CGPoint?
 
     var body: some View {
-        ZStack {
-            // Like the system camera: the whole 3:4 picture sits under the top buttons, on black.
-            VStack(spacing: 0) {
-                viewfinder.padding(.top, 44)
-                Spacer(minLength: 0)
-            }
-            VStack(spacing: 0) {
-                ZStack {
-                    LevelOverlay(model: model)
-                    HStack {
-                        compositionButton
-                        Spacer()
-                        gridButton
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                let scale = showsCompositions ? Self.openScale : 1
+                ZStack(alignment: .top) {
+                    card
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .scaleEffect(scale, anchor: .top)
+                    if showsCompositions {
+                        CompositionPicker(model: model)
+                            .padding(.top, geometry.size.height * scale + 14)
+                            .transition(.opacity.combined(with: .offset(y: 24)))
                     }
                 }
-                .padding(.horizontal, 8)
-                Spacer(minLength: 0)
-                controls
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            ShutterStrip(model: model, canCapture: canCapture, isSaving: model.activity == .saving, shoot: shoot)
+                .frame(height: 100)
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
         }
         .background(.black)
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.86), value: showsCompositions)
         .task(id: scenePhase) {
             switch scenePhase {
             case .active:
@@ -55,9 +71,27 @@ struct CameraScreen: View {
             guard !Task.isCancelled, model.showsSavedMessage else { return }
             model.showsSavedMessage = false
         }
-        .sensoryFeedback(.selection, trigger: showsGrid)
+        .task {
+            model.onSaved = { [gallery] data, rule in
+                Task { await gallery.add(data, rule: rule) }
+            }
+        }
+        .onChange(of: model.hint) { _, hint in if hint == .linedUp { hasLinedUpOnce = true } }
+        .animation(.easeOut(duration: 0.3), value: showsFirstShotNote)
+        .onChange(of: model.savedCount) {
+            guard isLimited else { return }
+            freePhotos.recordSaved()
+            // The 10th free photo is saved: let it land in the thumbnail, then offer Pro.
+            if freePhotos.isUsedUp {
+                Task {
+                    try? await Task.sleep(for: .seconds(0.8))
+                    showsPaywall = true
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showsPaywall) { PaywallScreen() }
+        .sensoryFeedback(.selection, trigger: showsCompositions)
         .sensoryFeedback(.selection, trigger: model.composition)
-        .sensoryFeedback(.selection, trigger: model.lens.zoom)
         .sensoryFeedback(.impact(weight: .light), trigger: model.lens.isFront)
         .sensoryFeedback(.success, trigger: model.showsSavedMessage) { _, isShown in isShown }
         .sensoryFeedback(.impact, trigger: model.isAligned) { _, isAligned in isAligned }
@@ -77,19 +111,48 @@ struct CameraScreen: View {
         } message: { Text(model.error ?? "") }
     }
 
-    // Shows the camera's whole 3:4 frame, so the saved photo is exactly what was framed.
+    // How small the card gets while the compositions show under it.
+    private static let openScale: CGFloat = 0.77
+
+    private var card: some View {
+        ZStack {
+            viewfinder
+            Color.white.opacity(flashes ? 0.85 : 0).allowsHitTesting(false)
+            VStack(spacing: 0) {
+                LevelOverlay(model: model).frame(height: 44).padding(.top, 8)
+                Spacer(minLength: 0)
+                if model.pendingPhoto != nil { saveActions.padding(.bottom, 10) }
+                if showsFirstShotNote { firstShotNote.padding(.bottom, 4).transition(.opacity) }
+                HStack {
+                    compositionButton
+                    Spacer()
+                    HintView(model: model)
+                    Spacer()
+                    ZStack { if model.lens.canFlip { flipButton } }.frame(width: 44, height: 44)
+                }
+                .padding(12)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background(Color(white: 0.07), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    // The camera's 3:4 frame fills the card, which is taller and narrower than it, so a little of each
+    // side is out of view. The guide and the lines are drawn on the whole frame, so they line up with
+    // the picture.
     private var viewfinder: some View {
         GeometryReader { geometry in
+            let width = max(geometry.size.width, geometry.size.height * 0.75)
+            let height = width / 0.75
             ZStack {
                 Color(white: 0.07)
                 Group {
                     #if targetEnvironment(simulator)
-                    SimulatorPreview()
+                    SimulatorPreview().scaleEffect(model.lens.zoom)
                     #else
                     CameraPreview(session: model.camera.session)
                     #endif
-                    if showsGrid { CompositionGrid() }
-                    CompositionOverlay(model: model, showsGrid: showsGrid)
+                    CompositionOverlay(model: model)
                     FramingOverlay(model: model)
                     if !model.ready {
                         if !model.isCameraDenied { CameraPlaceholder(text: "Opening camera…") }
@@ -97,108 +160,64 @@ struct CameraScreen: View {
                         // The picture stands still while something else has the camera.
                         CameraPlaceholder(text: "Camera paused").frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.55))
                     }
-                    StyleLabel(model: model)
                     if let focusPoint { FocusMark().position(focusPoint) }
                 }
                 .allowsHitTesting(false)
-                if model.isCameraDenied { CameraDenied() }
             }
+            .frame(width: width, height: height)
             // Tap to focus and expose there, like the system camera.
             .contentShape(Rectangle())
             .onTapGesture { location in
                 guard model.ready else { return }
                 focusPoint = location
-                model.focus(at: CGPoint(x: location.x / max(geometry.size.width, 1), y: location.y / max(geometry.size.height, 1)))
+                model.focus(at: CGPoint(x: location.x / width, y: location.y / height))
             }
             .animation(.easeOut(duration: 0.15), value: focusPoint)
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
         }
-        .aspectRatio(3.0 / 4, contentMode: .fit)
+        .overlay { if model.isCameraDenied { CameraDenied() } }
         .clipped()
         .accessibilityIdentifier("viewfinder")
     }
 
-    // Steps through the compositions the guide can aim for. Yellow once one is chosen over Auto, like
-    // the system camera's active settings.
+    // Opens and closes the compositions under the card. Blue while they show.
     private var compositionButton: some View {
-        Button { model.composition = model.composition.next } label: {
-            Text(model.composition.title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(model.composition == .auto ? Color.white.opacity(0.8) : Color.yellow)
-                .shadow(color: .black.opacity(0.5), radius: 2)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+        Button { showsCompositions.toggle() } label: {
+            CompositionIcon(composition: model.composition)
+                .frame(width: 44, height: 44)
+                .background(showsCompositions ? Color.pixloBlue : .black.opacity(0.35), in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Composition")
         .accessibilityValue(model.composition.title)
+        .accessibilityHint(showsCompositions ? "Hides the compositions" : "Shows the compositions")
         .accessibilityIdentifier("compositionButton")
     }
 
-    private var gridButton: some View {
-        Button { showsGrid.toggle() } label: {
-            DoodleHash()
-                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                .frame(width: 20, height: 20)
-                .foregroundStyle(showsGrid ? .white : .white.opacity(0.8))
-                .shadow(color: .black.opacity(0.5), radius: 2)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Composition grid")
-        .accessibilityValue(showsGrid ? "On" : "Off")
-        .accessibilityIdentifier("gridButton")
+    private var showsFirstShotNote: Bool {
+        !hasLinedUpOnce && model.savedCount == 0 && model.hint != nil && model.hint != .linedUp
     }
 
-    private var controls: some View {
-        VStack(spacing: 14) {
-            HintView(model: model)
-            if model.lens.zooms.count > 1 { ZoomControl(model: model) }
-            // The flip button sits right of the shutter, balanced by an empty slot on the left.
-            HStack {
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
-                Spacer()
-                ShutterButton(model: model, isSaving: model.activity == .saving) {
-                    Task { await model.takePhoto() }
-                }
-                .disabled(!canCapture)
-                Spacer()
-                ZStack { if model.lens.canFlip { flipButton } }.frame(width: 44, height: 44)
-                Spacer()
-            }
-            ZStack {
-                if model.pendingPhoto != nil {
-                    ViewThatFits {
-                        HStack(spacing: 24) { saveActions }
-                        VStack(spacing: 8) { saveActions }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .buttonStyle(.borderless)
-                    .disabled(model.activity != .idle)
-                } else if model.showsSavedMessage {
-                    Label("Saved", systemImage: "checkmark").font(.footnote)
-                }
-            }
-            .frame(minHeight: 44)
-            .shadow(color: .black.opacity(0.6), radius: 2)
-            .accessibilityElement(children: .contain)
-        }
-        .padding(.bottom, 8)
-    }
-
-    @ViewBuilder private var saveActions: some View {
-        Button("Save again") { Task { await model.retrySave() } }
-        Button("Discard", role: .destructive) { model.pendingPhoto = nil }
+    // Taught here rather than in the intro: what the arrow and the corners mean, in the app's handwriting.
+    private var firstShotNote: some View {
+        Text("follow the arrow until the corners turn green")
+            .font(.custom("Caveat-Bold", fixedSize: 21))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.pixloBlue, in: Capsule())
+            .rotationEffect(.degrees(-2))
+            .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+            .accessibilityLabel("Point the phone the way the arrow shows until the corners turn green")
     }
 
     private var flipButton: some View {
         Button { Task { await model.flip() } } label: {
             Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 20, weight: .regular))
-                .shadow(color: .black.opacity(0.5), radius: 2)
+                .font(.system(size: 18, weight: .medium))
                 .frame(width: 44, height: 44)
+                .background(.black.opacity(0.35), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -208,68 +227,339 @@ struct CameraScreen: View {
         .accessibilityIdentifier("flipButton")
     }
 
+    // Only when a photo couldn't be saved: it stays here until it's saved or let go.
+    private var saveActions: some View {
+        HStack(spacing: 20) {
+            Button("Save again") { Task { await model.retrySave() } }
+            Button("Discard", role: .destructive) { model.pendingPhoto = nil }
+        }
+        .font(.subheadline.weight(.medium))
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 40)
+        .background(.black.opacity(0.55), in: Capsule())
+        .disabled(model.activity != .idle)
+    }
+
+    private func shoot() {
+        // After the 10 free photos, the shutter opens the paywall instead.
+        if isLimited && freePhotos.isUsedUp { showsPaywall = true; return }
+        flashes = true
+        withAnimation(.easeOut(duration: 0.45).delay(0.12)) { flashes = false }
+        Task { await model.takePhoto() }
+    }
+
+    // Whether the free plan's 10-photo limit applies: purchases work in this build and there's no Pro.
+    private var isLimited: Bool { subscriptions.isAvailable && !subscriptions.isPro }
+
     private var canCapture: Bool {
         model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
     }
 }
 
-private struct ShutterButton: View {
-    @Environment(\.isEnabled) private var isEnabled
+extension Color {
+    static let pixloBlue = Color(red: 0, green: 0x31 / 255, blue: 0xE2 / 255)
+    // The lighter blue of the zoom strip's dots and the open zoom button, readable on black.
+    static let zoomBlue = Color(red: 0x4D / 255, green: 0x7B / 255, blue: 1)
+}
+
+// The row under the card: the last photo, the shutter in the middle, and the zoom on the right.
+// The zoom button opens the strip: dots appear and the shutter shows arrows. Sliding the shutter then
+// zooms from where the zoom was, up to about 3× either way in one slide, and letting go springs it
+// back to the middle, keeping the zoom. A touch that barely moves still takes the photo. The strip
+// closes on another tap of the zoom button, or by itself after a few seconds untouched.
+private struct ShutterStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: CameraModel
+    let canCapture: Bool
     let isSaving: Bool
-    let action: () -> Void
+    let shoot: () -> Void
+    @State private var isOpen = false
+    // How far the shutter is slid, from -1 at the left of its reach to 1 at the right.
+    @State private var offset: CGFloat = 0
+    @State private var startZoom: Double?
+    @State private var isSliding = false
+    @State private var isPressed = false
+    // Bumped by each touch, so the strip closes a few seconds after the last one.
+    @State private var touches = 0
+    // How far the shutter slides each way, and how much a full slide zooms: 10^0.5, about 3×.
+    private let reach: CGFloat = 70
+    private let zoomPerSlide = 0.5
 
     var body: some View {
-        Button(action: action) {
+        GeometryReader { geometry in
+            let middle = geometry.size.width / 2
+            let canZoom = model.lens.canZoom
+            let shown = isOpen && canZoom
             ZStack {
-                ShutterRing(model: model, isSaving: isSaving)
-                if isSaving { ProgressView().tint(.white) }
-                else { DoodleCircle(seed: 2, isClosed: true).fill(.white.opacity(isEnabled ? 1 : 0.35)).padding(8) }
+                ZoomDots(isOpen: shown, from: middle, to: middle + offset * reach)
+                    .frame(height: 16)
+                    .padding(.horizontal, 64)
+                LastPhotoButton()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if canZoom {
+                    zoomButton(isOpen: shown)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                if isSliding {
+                    Text(Self.label(model.lens.zoom))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 60, height: 28)
+                        .background(.white.opacity(0.94), in: Capsule())
+                        .position(x: middle + offset * reach, y: -18)
+                        .accessibilityHidden(true)
+                }
+                shutter(isOpen: shown)
+                    .position(x: middle + offset * reach, y: geometry.size.height / 2)
             }
-            .frame(width: 80, height: 80)
-            .shadow(color: .black.opacity(0.3), radius: 4)
-            .contentShape(Circle())
         }
-        .buttonStyle(ShutterPressStyle())
-        .accessibilityLabel(isSaving ? "Saving photo" : "Take photo")
-        .accessibilityValue(model.isAligned ? "Lined up" : "")
-        .accessibilityIdentifier("shutterButton")
+        .task(id: touches) {
+            guard isOpen else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, !isSliding { setOpen(false) }
+        }
+        .onChange(of: model.lens.isFront) { setOpen(false) }
+        .sensoryFeedback(.selection, trigger: isOpen)
+        // A tick at each whole step of zoom while sliding.
+        .sensoryFeedback(.selection, trigger: Int(model.lens.zoom.rounded(.down)))
+    }
+
+    private func zoomButton(isOpen: Bool) -> some View {
+        Button { setOpen(!self.isOpen) } label: {
+            Text(Self.label(model.lens.zoom))
+                .font(.system(size: 17, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(isOpen ? Color.zoomBlue : .white)
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.ready)
+        .accessibilityLabel("Zoom")
+        .accessibilityValue(Self.label(model.lens.zoom))
+        .accessibilityHint(isOpen ? "Closes the zoom" : "Opens the zoom: slide the shutter to zoom")
+        .accessibilityIdentifier("zoomButton")
+    }
+
+    // A white ring with a blue middle. The ring fills orange as the shot nears lined up and turns green
+    // once it is. With the strip open, arrows in the middle say it slides.
+    private func shutter(isOpen: Bool) -> some View {
+        let face = ZStack {
+            ShutterRing(model: model, isSaving: isSaving)
+            Circle()
+                .fill(Color.pixloBlue.opacity(canCapture || isSaving ? 1 : 0.4))
+                .padding(9)
+                .scaleEffect(isPressed && !isSliding && !reduceMotion ? 0.86 : 1)
+            if isSaving {
+                ProgressView().tint(.white)
+            } else {
+                SlideArrows()
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                    .frame(width: 24, height: 12)
+                    .opacity(isOpen ? 1 : 0)
+            }
+        }
+        .frame(width: 80, height: 80)
+        .contentShape(Circle())
+        .animation(.easeOut(duration: 0.12), value: isPressed)
+        .animation(.easeOut(duration: 0.2), value: isOpen)
+
+        return face
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                if !isPressed { isPressed = true; touches += 1 }
+                guard isOpen else { return }
+                let dx = value.translation.width
+                // Until it has moved a little, the touch is still a tap.
+                if !isSliding {
+                    guard abs(dx) > 8 else { return }
+                    isSliding = true
+                    startZoom = model.lens.zoom
+                }
+                offset = min(1, max(-1, dx / reach))
+                model.zoomLive(to: (startZoom ?? model.lens.zoom) * pow(10, Double(offset) * zoomPerSlide))
+            }.onEnded { _ in
+                isPressed = false
+                touches += 1
+                if isSliding {
+                    isSliding = false
+                    startZoom = nil
+                    model.zoomEnded()
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.55)) { offset = 0 }
+                } else if canCapture {
+                    shoot()
+                }
+            })
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(isSaving ? "Saving photo" : "Take photo")
+            .accessibilityValue(model.isAligned ? "Lined up" : "")
+            .accessibilityAction { if canCapture { shoot() } }
+            .accessibilityAdjustableAction { direction in
+                guard model.lens.canZoom else { return }
+                let step = direction == .increment ? 1.25 : 0.8
+                model.zoomLive(to: model.lens.zoom * step)
+                model.zoomEnded()
+            }
+            .accessibilityIdentifier("shutterButton")
+    }
+
+    private func setOpen(_ open: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { isOpen = open }
+        touches += 1
+    }
+
+    // "1×", "2.4×", "0.5×": one decimal, none when it's whole.
+    static func label(_ zoom: Double) -> String {
+        let tenths = (zoom * 10).rounded() / 10
+        return (tenths == tenths.rounded() ? String(Int(tenths)) : String(format: "%.1f", tenths)) + "×"
     }
 }
 
-// Zoom levels like the system camera's: the one in use is yellow and shows its ×. Each sits in a
-// hand-drawn circle to match the shutter.
-private struct ZoomControl: View {
+// The zoom strip's dots: grey across the strip, blue from the middle to the shutter while it slides.
+private struct ZoomDots: View {
+    let isOpen: Bool
+    let from: CGFloat
+    let to: CGFloat
+
+    var body: some View {
+        GeometryReader { geometry in
+            // The dots' coordinates start 64 points in from the strip's edge.
+            let start = min(from, to) - 64, end = max(from, to) - 64
+            Canvas { context, size in
+                var grey = Path(), blue = Path()
+                var x: CGFloat = 2.5
+                while x < size.width {
+                    for row in 0..<3 {
+                        let dot = Path(ellipseIn: CGRect(x: x - 1.1, y: 2.5 + CGFloat(row) * 5 - 1.1, width: 2.2, height: 2.2))
+                        if x >= start && x <= end { blue.addPath(dot) } else { grey.addPath(dot) }
+                    }
+                    x += 5
+                }
+                context.fill(grey, with: .color(.white.opacity(0.28)))
+                context.fill(blue, with: .color(.zoomBlue))
+            }
+            .frame(width: geometry.size.width, height: 16)
+        }
+        .opacity(isOpen ? 1 : 0)
+        .scaleEffect(x: isOpen ? 1 : 0.6, y: 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// Two small chevrons pointing apart: the shutter slides either way.
+private struct SlideArrows: Shape {
+    func path(in rect: CGRect) -> Path {
+        let h = rect.height, w = rect.width
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + h / 2, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX + h / 2, y: rect.maxY))
+        path.move(to: CGPoint(x: rect.minX + w - h / 2, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX + w - h / 2, y: rect.maxY))
+        return path
+    }
+}
+
+// The compositions, in the room the smaller card leaves: a small frame with each one's lines, its
+// name, and the rule it follows. Choosing one keeps them open, so they can be tried in turn.
+private struct CompositionPicker: View {
     let model: CameraModel
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(model.lens.zooms, id: \.self) { level in
-                let isOn = level == model.lens.zoom
-                Button { Task { await model.zoom(to: level) } } label: {
-                    Text(Self.label(level, isOn: isOn))
-                        .font(.system(size: isOn ? 13 : 12, weight: .semibold))
-                        .foregroundStyle(isOn ? .yellow : .white)
-                        .frame(width: 34, height: 34)
-                        .background {
-                            DoodleCircle(seed: level * 3, inset: 1)
-                                .stroke(isOn ? Color.yellow : .white.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(Composition.allCases, id: \.self) { composition in
+                    let isOn = composition == model.composition
+                    Button { model.composition = composition } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.16))
+                                CompositionShape(composition: composition)
+                                    .stroke(.white.opacity(isOn ? 0.95 : 0.6), lineWidth: 1.2)
+                                    .padding(2)
+                            }
+                            .frame(width: 50, height: 70)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isOn ? Color.pixloBlue : .white.opacity(0.15), lineWidth: 2)
+                            }
+                            Text(composition.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isOn ? .white : .white.opacity(0.55))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
-                        .shadow(color: .black.opacity(0.5), radius: 2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                        .frame(width: 50)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(composition.title)
+                    .accessibilityValue(composition == .auto ? "Centered or thirds" : composition.ruleName)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Zoom \(Self.label(level, isOn: true))")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
             }
+            Text(model.composition == .auto ? "Auto · centered or thirds" : model.composition.ruleName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("compositionPicker")
+    }
+}
+
+// A composition's lines in a portrait frame, for its tile and its button. Auto shows thirds.
+private struct CompositionShape: Shape {
+    let composition: Composition
+
+    func path(in rect: CGRect) -> Path {
+        func grid(_ inset: CGFloat) -> Path {
+            var path = Path()
+            for fraction in [inset, 1 - inset] {
+                path.move(to: CGPoint(x: rect.minX + rect.width * fraction, y: rect.minY))
+                path.addLine(to: CGPoint(x: rect.minX + rect.width * fraction, y: rect.maxY))
+                path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * fraction))
+                path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * fraction))
+            }
+            return path
+        }
+        switch composition {
+        case .auto, .thirds: return grid(1.0 / 3)
+        case .golden: return grid(0.382)
+        case .spiral: return GoldenSpiral(left: false, top: false).path(in: rect)
+        case .triangles: return GoldenTriangles(falling: false).path(in: rect)
+        case .center:
+            var path = Path()
+            let arm = min(rect.width, rect.height) * 0.14
+            path.move(to: CGPoint(x: rect.midX - arm, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.midX + arm, y: rect.midY))
+            path.move(to: CGPoint(x: rect.midX, y: rect.midY - arm))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + arm))
+            return path
         }
     }
+}
 
-    // ".5", "1", "2" and "5", with a × on the level in use, as the system camera labels them.
-    private static func label(_ level: Double, isOn: Bool) -> String {
-        let number = level < 1 ? (isOn ? "0.5" : ".5") : String(Int(level))
-        return isOn ? number + "×" : number
+// The composition button's icon: sparkles for Auto, else a small frame with the composition's lines.
+private struct CompositionIcon: View {
+    let composition: Composition
+
+    var body: some View {
+        if composition == .auto {
+            Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(.white, lineWidth: 1.6)
+                CompositionShape(composition: composition).stroke(.white, lineWidth: 1.2)
+            }
+            .frame(width: 15, height: 20)
+            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous).inset(by: -1))
+        }
     }
 }
 
@@ -300,7 +590,7 @@ private struct ShutterRing: View {
     private let line = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
 }
 
-// The one next move, above the shutter: an arrow to point the phone toward the subject, arrows out
+// The one next move, at the bottom of the card: an arrow to point the phone toward the subject, arrows out
 // or in to move closer or step back, a turn to straighten, then a check. Reads the model itself so
 // its frequent updates redraw only the hint.
 private struct HintView: View {
@@ -329,7 +619,7 @@ private struct HintView: View {
 
     private func symbol(_ name: String) -> some View {
         Image(systemName: name)
-            .font(.system(size: 30, weight: .semibold))
+            .font(.system(size: 24, weight: .semibold))
             .shadow(color: .black.opacity(0.5), radius: 3)
     }
 
@@ -349,16 +639,6 @@ private struct HintView: View {
         let names = ["right", "down and right", "down", "down and left", "left", "up and left", "up", "up and right"]
         let eighth = Int((angle / (.pi / 4)).rounded())
         return names[(eighth % 8 + 8) % 8]
-    }
-}
-
-private struct ShutterPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -479,30 +759,6 @@ private struct LevelIndicator: View {
     }
 }
 
-// Names the rule the guide is following, at the top of the viewfinder, so the move it asks for makes
-// sense to someone who doesn't know the rules. Reads the model itself so a change redraws only this.
-private struct StyleLabel: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let model: CameraModel
-
-    var body: some View {
-        VStack {
-            if let style = model.style {
-                Text(style)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .transition(.opacity)
-                    .accessibilityLabel("Composition: \(style)")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 10)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.style)
-    }
-}
-
 // The yellow square the system camera shows where it was told to focus, hand-drawn like the rest.
 private struct FocusMark: View {
     var body: some View {
@@ -519,13 +775,11 @@ private struct FocusMark: View {
 // lines redraws only this overlay.
 private struct CompositionOverlay: View {
     let model: CameraModel
-    let showsGrid: Bool
 
     var body: some View {
         ZStack {
             switch model.lines?.onScreen(turns: model.turns) {
-            // The grid button already draws the third lines.
-            case .grid(let inset): if !(showsGrid && inset == 1.0 / 3) { CompositionGrid(inset: inset) }
+            case .grid(let inset): CompositionGrid(inset: inset)
             case .triangles(let falling): GoldenTriangles(falling: falling).stroke(.white.opacity(0.45), lineWidth: 1)
             case .spiral(let left, let top): GoldenSpiral(left: left, top: top).stroke(.white.opacity(0.45), lineWidth: 1)
             case nil: EmptyView()
@@ -654,4 +908,6 @@ private struct CameraDenied: View {
     }
 }
 
-#Preview("Camera") { CameraScreen() }
+#Preview("Camera") {
+    CameraScreen().environment(Subscriptions()).environment(FreePhotos()).environment(GalleryStore())
+}

@@ -28,5 +28,5 @@ build:
                           api_key: ASC_API_KEY
                           key_id: XU9QYAR33N
                           issuer_id: 0266a45d-8d3a-433c-9dfe-1264d426e91e
-                output_path: build/CoachCamera.ipa
+                output_path: build/Pixlo.ipa
                 image: ios-macos-26-xcode-26.5

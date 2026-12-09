@@ -1,5 +1,6 @@
 import Observation
 import Foundation
+import UIKit
 
 @MainActor @Observable
 final class CameraModel {
@@ -53,6 +54,14 @@ final class CameraModel {
     // Something else has the camera for now, like a call.
     private(set) var isInterrupted = false
     var pendingPhoto: Data?
+    /// Photos saved to the library since launch; goes up by one with each, for the free plan's count.
+    private(set) var savedCount = 0
+    // Called with each photo once it's in the Photos app, and the composition it was framed with, for
+    // Pixlo's own gallery.
+    @ObservationIgnored var onSaved: ((Data, String?) -> Void)?
+    // The composition when the shutter was pressed, which the guide may have moved on from by the
+    // time the photo is saved.
+    private var pendingRule: String?
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -120,6 +129,20 @@ final class CameraModel {
         lens.zoom = level
         lens = await camera.zoom(to: level)
         // A new zoom shows a different picture, so the guide starts over.
+        clearGuide()
+    }
+
+    // Follows a finger on the zoom strip, kept within what the camera can do. The guide starts over
+    // once the finger lets go, in zoomEnded.
+    func zoomLive(to level: Double) {
+        guard ready, lens.canZoom else { return }
+        let next = min(max(level, lens.zoomRange.lowerBound), lens.zoomRange.upperBound)
+        guard next != lens.zoom else { return }
+        lens.zoom = next
+        camera.setZoom(next)
+    }
+
+    func zoomEnded() {
         clearGuide()
     }
 
@@ -336,6 +359,7 @@ final class CameraModel {
         defer { activity = .idle }
         do {
             // Saved exactly as the camera delivered it: no crop and no second compression.
+            pendingRule = style
             pendingPhoto = try await camera.capture()
             try await savePendingPhoto()
         } catch { report(error) }
@@ -352,7 +376,9 @@ final class CameraModel {
     private func savePendingPhoto() async throws {
         guard let data = pendingPhoto else { return }
         try await photos.save(data)
+        onSaved?(data, pendingRule)
         pendingPhoto = nil
+        savedCount += 1
         showsSavedMessage = true
     }
 }
