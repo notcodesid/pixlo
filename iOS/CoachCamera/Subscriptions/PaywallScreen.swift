@@ -181,7 +181,7 @@ struct PaywallScreen: View {
             // Monthly is picked to start with, as in the design.
             pickedID = plans.first { $0.package.packageType == .monthly }?.id ?? plans.first?.id
         } catch {
-            loadError = Subscriptions.message(for: error) ?? "Couldn’t load the plans."
+            loadError = Subscriptions.message(for: error, otherwise: "Couldn’t load the plans. Please try again.")
         }
     }
 
@@ -193,7 +193,7 @@ struct PaywallScreen: View {
             // A cancelled purchase returns false and leaves the paywall as it was.
             if try await subscriptions.purchase(plan.package) { dismiss() }
         } catch {
-            message = Subscriptions.message(for: error)
+            message = Subscriptions.message(for: error, otherwise: "The purchase didn’t go through. Please try again.")
         }
     }
 
@@ -208,7 +208,7 @@ struct PaywallScreen: View {
                 message = "No Pixlo Pro purchase was found for this Apple Account."
             }
         } catch {
-            message = Subscriptions.message(for: error)
+            message = Subscriptions.message(for: error, otherwise: "Couldn’t restore your purchases. Please try again.")
         }
     }
 }
