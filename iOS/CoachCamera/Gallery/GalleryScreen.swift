@@ -3,14 +3,28 @@ import SwiftUI
 // Pixlo's gallery: the photos taken with Pixlo, one at a time. The top bar names the composition the
 // photo was framed with; under the photo, the day it was taken; along the bottom, a strip of
 // thumbnails, the middle one full size and the others narrower. Swiping the strip scrubs through the
-// photos: the one resting in the middle is the one above. Swiping the photo moves one along. Removing a photo leaves it
-// in the Photos app.
+// photos: the one resting in the middle is the one above. Swiping the photo moves one along: it follows
+// the finger and the next one slides in. A double tap or a pinch zooms the photo: it grows out of its
+// card to fill the screen, uncropped, and the bars fade away (see ZoomablePhoto). Removing a photo
+// leaves it in the Photos app.
 struct GalleryScreen: View {
     @Environment(GalleryStore.self) private var gallery
     @Environment(\.dismiss) private var dismiss
     @State private var selection: UUID?
     @State private var confirmsRemove = false
     @State private var showsSettings = false
+    // The full copy of the photo showing, once it has loaded.
+    @State private var full: (id: UUID, image: UIImage)?
+    // Zooming: the bars are hidden while zoomed; the card is hidden while the photo is out of it.
+    @State private var zoomRequest: ZoomRequest?
+    @State private var zoomed = false
+    @State private var cardHidden = false
+    @State private var card: CGRect = .zero
+    // A pinch on the card grows it before it opens; a swipe moves it sideways.
+    @State private var pinch: CGFloat = 1
+    @State private var pinchAnchor: UnitPoint = .center
+    @State private var swipe: CGFloat = 0
+    private static let swipeGap: CGFloat = 32
 
     // Opens on the given photo. Set before the first layout, so the strip starts centred on it.
     init(showing photo: UUID?) {
@@ -19,39 +33,69 @@ struct GalleryScreen: View {
 
     private var current: GalleryPhoto? { gallery.photos.first { $0.id == selection } ?? gallery.latest }
 
+    private var currentImage: UIImage? {
+        guard let current else { return nil }
+        if let full, full.id == current.id { return full.image }
+        return gallery.thumbnail(for: current)
+    }
+
+    private func neighbour(_ step: Int) -> GalleryPhoto? {
+        guard let current, let index = gallery.photos.firstIndex(of: current),
+              gallery.photos.indices.contains(index + step) else { return nil }
+        return gallery.photos[index + step]
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            if let current {
-                // The photo takes what room there is first, so on a small phone it shrinks rather than
-                // pushing the strip off the screen.
-                GalleryPhotoView(photo: current)
-                    .padding(.horizontal, 48)
-                    .padding(.top, 20)
-                    .gesture(swipe)
-                    .layoutPriority(1)
-                Text(GalleryPhotoView.day.string(from: current.date))
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.top, 20)
-                    .accessibilityIdentifier("galleryDate")
-                // The strip sits low, near the thumb, with the room left over above it.
-                Spacer(minLength: 24)
-                FilmStrip(photos: gallery.photos, selection: $selection)
-                    .frame(height: 110)
-                    .padding(.bottom, 52)
-            } else {
-                Spacer()
-                Text("Photos you take with Pixlo show up here.")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
-                Spacer()
+        ZStack {
+            VStack(spacing: 0) {
+                topBar
+                    .opacity(zoomed ? 0 : 1)
+                    .allowsHitTesting(!zoomed)
+                if let current {
+                    // The photo takes what room there is first, so on a small phone it shrinks rather than
+                    // pushing the strip off the screen.
+                    photoCard(current)
+                        .padding(.horizontal, 48)
+                        .padding(.top, 20)
+                        .layoutPriority(1)
+                    Group {
+                        Text(GalleryPhotoView.day.string(from: current.date))
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.top, 20)
+                            .accessibilityIdentifier("galleryDate")
+                        // The strip sits low, near the thumb, with the room left over above it.
+                        Spacer(minLength: 24)
+                        FilmStrip(photos: gallery.photos, selection: $selection)
+                            .frame(height: 110)
+                            .padding(.bottom, 52)
+                    }
+                    .opacity(zoomed ? 0 : 1)
+                    .allowsHitTesting(!zoomed)
+                } else {
+                    Spacer()
+                    Text("Photos you take with Pixlo show up here.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                    Spacer()
+                }
             }
+            ZoomablePhoto(image: currentImage, request: zoomRequest, card: card,
+                          onClosing: { withAnimation(.easeOut(duration: 0.25)) { zoomed = false } },
+                          onClosed: { cardHidden = false })
+                .ignoresSafeArea()
+                .accessibilityHidden(!zoomed)
         }
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
+        .statusBarHidden(zoomed)
+        .persistentSystemOverlays(zoomed ? .hidden : .automatic)
         .sensoryFeedback(.selection, trigger: selection)
+        .task(id: current?.id) {
+            guard let current else { return }
+            if let image = await gallery.image(for: current), !Task.isCancelled { full = (current.id, image) }
+        }
         .confirmationDialog("Remove this photo from Pixlo?", isPresented: $confirmsRemove, titleVisibility: .visible) {
             Button("Remove from Pixlo", role: .destructive, action: removeCurrent)
             Button("Cancel", role: .cancel) {}
@@ -59,6 +103,102 @@ struct GalleryScreen: View {
             Text("It stays in your Photos app.")
         }
         .settingsSheet(isPresented: $showsSettings)
+    }
+
+    // The photo in its card, with the ones either side of it slid in while a swipe moves it.
+    private func photoCard(_ photo: GalleryPhoto) -> some View {
+        GalleryPhotoView(photo: photo, image: currentImage)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { card = $0 }
+            .background {
+                GeometryReader { place in
+                    if swipe != 0 {
+                        let step = place.size.width + Self.swipeGap
+                        if let before = neighbour(-1) {
+                            GalleryPhotoView(photo: before, image: nil).frame(width: place.size.width).offset(x: -step)
+                        }
+                        if let after = neighbour(1) {
+                            GalleryPhotoView(photo: after, image: nil).frame(width: place.size.width).offset(x: step)
+                        }
+                    }
+                }
+            }
+            .offset(x: swipe)
+            .scaleEffect(pinch, anchor: pinchAnchor)
+            .opacity(cardHidden ? 0 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, coordinateSpace: .global) { point in
+                openZoom(from: card, at: point, scale: 2.5)
+            }
+            .gesture(swipeGesture)
+            .simultaneousGesture(pinchGesture)
+            .accessibilityAction(named: "Zoom in") {
+                openZoom(from: card, at: CGPoint(x: card.midX, y: card.midY), scale: 2.5)
+            }
+    }
+
+    private func openZoom(from rect: CGRect, at point: CGPoint, scale: CGFloat?) {
+        guard currentImage != nil, !zoomed else { return }
+        zoomRequest = ZoomRequest(from: rect, point: point, scale: scale)
+        cardHidden = true
+        withAnimation(.easeOut(duration: 0.25)) { zoomed = true }
+    }
+
+    // Pinching the card makes it bigger under the fingers; let go past a little and it opens zoomed in,
+    // as big as it looked. A smaller pinch springs back.
+    private var pinchGesture: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                guard !zoomed, swipe == 0 else { return }
+                pinchAnchor = value.startAnchor
+                let m = value.magnification
+                pinch = m < 1 ? 1 - (1 - m) * 0.4 : m
+            }
+            .onEnded { value in
+                guard !zoomed else { return }
+                if value.magnification > 1.12 {
+                    let anchor = CGPoint(x: card.minX + value.startAnchor.x * card.width,
+                                         y: card.minY + value.startAnchor.y * card.height)
+                    let grown = CGRect(x: anchor.x - (anchor.x - card.minX) * pinch, y: anchor.y - (anchor.y - card.minY) * pinch,
+                                       width: card.width * pinch, height: card.height * pinch)
+                    openZoom(from: grown, at: anchor, scale: nil)
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) { pinch = 1 }
+                } else {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.35)) { pinch = 1 }
+                }
+            }
+    }
+
+    // The card follows a sideways swipe; at the first or last photo it gives only a little. Let go far
+    // enough, or with a flick, and it slides on to the next photo; otherwise it springs back.
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { drag in
+                guard !zoomed, pinch == 1, abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                let dx = drag.translation.width
+                swipe = neighbour(dx < 0 ? 1 : -1) == nil ? dx * 0.3 : dx
+            }
+            .onEnded { drag in
+                guard !zoomed else { return }
+                let step = card.width + Self.swipeGap
+                let dx = drag.translation.width, flung = drag.predictedEndTranslation.width
+                let direction = dx < -60 || flung < -step / 2 ? 1 : dx > 60 || flung > step / 2 ? -1 : 0
+                guard direction != 0, abs(dx) > abs(drag.translation.height), let next = neighbour(direction) else {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.3)) { swipe = 0 }
+                    return
+                }
+                withAnimation(.spring(duration: 0.28, bounce: 0)) {
+                    swipe = -CGFloat(direction) * step
+                } completion: {
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) {
+                        selection = next.id
+                        swipe = 0
+                    }
+                }
+            }
     }
 
     // Close on the left; Settings and remove on the right; the title in the middle of the screen.
@@ -104,17 +244,6 @@ struct GalleryScreen: View {
         .padding(.top, 10)
     }
 
-    // A swipe across the photo moves one along, and the strip moves with it.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 20).onEnded { drag in
-            guard abs(drag.translation.width) > 50, abs(drag.translation.width) > abs(drag.translation.height),
-                  let current, let index = gallery.photos.firstIndex(of: current) else { return }
-            let target = index + (drag.translation.width < 0 ? 1 : -1)
-            guard gallery.photos.indices.contains(target) else { return }
-            withAnimation(.snappy) { selection = gallery.photos[target].id }
-        }
-    }
-
     // After removing, the next photo along shows, or the one before it at the end; with none left
     // the gallery closes.
     private func removeCurrent() {
@@ -148,12 +277,12 @@ private struct TrashGlyph: Shape {
     }
 }
 
-// The photo with rounded corners: the thumbnail at once, then the full copy. Upright photos fill a
-// frame a little taller than the usual 3:4, as the design has it; wide ones show whole.
+// The photo with rounded corners: the full copy when the gallery has it, else the thumbnail. Upright
+// photos fill a frame a little taller than the usual 3:4, as the design has it; wide ones show whole.
 private struct GalleryPhotoView: View {
     @Environment(GalleryStore.self) private var gallery
     let photo: GalleryPhoto
-    @State private var image: (id: UUID, image: UIImage)?
+    let image: UIImage?
 
     var body: some View {
         // The frame sets the size; the photo fills it from behind, so a photo of another shape can't
@@ -161,16 +290,13 @@ private struct GalleryPhotoView: View {
         Color(white: 0.12)
             .aspectRatio(photo.aspect < 1 ? 0.69 : photo.aspect, contentMode: .fit)
             .overlay {
-                if let shown = image?.id == photo.id ? image?.image : gallery.thumbnail(for: photo) {
+                if let shown = image ?? gallery.thumbnail(for: photo) {
                     Image(uiImage: shown).resizable().scaledToFill()
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18))
         .accessibilityElement()
         .accessibilityLabel("Photo, \(photo.rule ?? "no composition"), \(Self.day.string(from: photo.date))")
-        .task(id: photo.id) {
-            if let full = await gallery.image(for: photo), !Task.isCancelled { image = (photo.id, full) }
-        }
     }
 
     // "9 Dec, 2026", the month in the device's own language.
