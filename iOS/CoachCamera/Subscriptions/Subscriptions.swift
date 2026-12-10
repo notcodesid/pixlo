@@ -85,8 +85,9 @@ final class Subscriptions {
     }
 
     /// A message to show for a RevenueCat error, or nil when there's nothing to tell the customer.
-    nonisolated static func message(for error: Error) -> String? {
-        guard let code = error as? ErrorCode else { return error.localizedDescription }
+    /// Errors without a message of their own get the plain `otherwise`, never RevenueCat's own wording.
+    nonisolated static func message(for error: Error, otherwise: String = "Something went wrong. Please try again.") -> String? {
+        guard let code = error as? ErrorCode else { return otherwise }
         switch code {
         case .purchaseCancelledError:
             return nil
@@ -101,7 +102,7 @@ final class Subscriptions {
         case .storeProblemError:
             return "The App Store had a problem. Please try again in a moment."
         default:
-            return code.localizedDescription
+            return otherwise
         }
     }
 }

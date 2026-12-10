@@ -123,7 +123,7 @@ struct SettingsSheet: View {
                 let isPro = try await subscriptions.restore()
                 message = isPro ? "Pro is back. Enjoy!" : "No Pixlo Pro purchase was found for this Apple Account."
             } catch {
-                message = Subscriptions.message(for: error)
+                message = Subscriptions.message(for: error, otherwise: "Couldn’t restore your purchases. Please try again.")
             }
             isBusy = false
         }
