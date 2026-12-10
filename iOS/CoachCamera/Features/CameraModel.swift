@@ -24,11 +24,19 @@ final class CameraModel {
     var composition = Composition(rawValue: UserDefaults.standard.string(forKey: "composition") ?? "") ?? .auto {
         didSet {
             UserDefaults.standard.set(composition.rawValue, forKey: "composition")
-            (area, aim) = (nil, nil)
-            // Moves the target right away instead of waiting for the next look at the frame.
-            if let sighting { show(sighting) } else { updateLines() }
+            // The guide starts over for the new choice, and moves right away instead of waiting for
+            // the next look at the frame. A choice the scene doesn't suit shows its tip at once.
+            restart()
+            name(nil)
+            missedFrames = 0
+            if let sighting { show(sighting) }
+            updateLines()
+            updateAlignment()
         }
     }
+    // What to point the phone at, while the composition is about something of the scene's own that
+    // the scene doesn't have.
+    var tip: String? { guide == nil ? composition.tip : nil }
     // The composition's lines for the viewfinder, turned toward where the subject is aimed.
     private(set) var lines: CompositionLines?
     // The name of the rule the guide is following, shown on the viewfinder so the move it asks for
@@ -163,9 +171,11 @@ final class CameraModel {
 
     // A subject is placed by the composition. Without one, something of the scene's own is: where
     // leading lines meet, a ring, an opening that frames the view, the horizon, or the line a
-    // symmetrical scene mirrors about. Two things take over from an object that isn't a person.
-    // Leading lines that run on past it are the picture, so their meeting point is placed; when they
-    // run to the object, the object is. And a ring around the object is placed, which frames it.
+    // symmetrical scene mirrors about. Two things take over from an object that isn't a person, unless
+    // the composition is about the subject's size. Leading lines that run on past it are the picture,
+    // so their meeting point is placed; when they run to the object, the object is. And a ring around
+    // the object is placed, which frames it. A composition about one thing of the scene's own places
+    // only that, whatever else is in view.
     private func show(_ seen: Sighting) {
         sighting = seen
         if seen.turns != turns {
@@ -173,8 +183,13 @@ final class CameraModel {
             restart()
             turns = seen.turns
         }
+        if composition.isAboutScene {
+            if let scene = composition.keeping(seen.scene), show(scene) { return }
+            missed()
+            return
+        }
         var sceneLeads = false
-        if let subject = seen.subject, subject.people == 0 {
+        if let subject = seen.subject, subject.people == 0, !composition.isAboutSize {
             if let meetingPoint = seen.scene.meetingPoint {
                 sceneLeads = !subject.box.contains(meetingPoint)
             } else if let ring = seen.scene.ring {
@@ -215,7 +230,7 @@ final class CameraModel {
         smoothedSubject = (box, face)
         // A person is never shrunk onto a crossing point like a small object.
         isTall = face != nil || FramingGuide.latch(isTall, Double(box.width * aspect / max(box.height, 0.01)), on: 0.6, off: 0.75)
-        if seen.people == 0, !isTall, let horizon = scene.horizon {
+        if seen.people == 0, !isTall, !composition.isAboutSize, let horizon = scene.horizon {
             // A small object in front of a horizon is a point of interest in a landscape, like an island
             // or a boat. The horizon goes on the nearest of the composition's lines and the object across
             // onto one, at the size it is: nobody can walk up to an island. If that would push the object
@@ -239,15 +254,19 @@ final class CameraModel {
         updateLines()
         // In the middle, the rule is symmetry when the scene mirrors and plain centering otherwise.
         // Off-center, someone turned to one side is there for the room in front of them.
-        name(chosen == Composition.centered ? (scene.axis != nil ? "Symmetry" : "Centered") : seen.facing != nil ? "Lead room" : composition.ruleName)
+        name(chosen == Composition.centered ? (scene.axis != nil ? "Symmetry" : "Centered")
+             : seen.facing != nil && composition != .close ? "Lead room" : composition.ruleName)
         let eyeLine = composition.eyeLine(aspect: aspect)
         // Running off the bottom means within 3% of it, held until there's 7% to spare.
         isCutOff = face != nil && FramingGuide.latch(isCutOff, Double(1 - box.maxY), on: 0.03, off: 0.07)
         if let face, isCutOff {
             // The figure runs off the bottom of the frame, so how much of the person shows is the
             // photographer's choice, not something to correct. Only the face is placed: across on the
-            // composition's line, with the eyes, a little above its middle, on the eye line.
-            let spot = CGRect(x: chosen.midX - face.width / 2, y: eyeLine - face.height * 0.42, width: face.width, height: face.height)
+            // composition's line, with the eyes, a little above its middle, on the eye line. Close asks
+            // for a face at least a little over a third of the frame's height.
+            let grow = composition == .close ? max(1, 0.36 / max(face.height, 0.01)) : 1
+            let size = CGSize(width: face.width * grow, height: face.height * grow)
+            let spot = CGRect(x: chosen.midX - size.width / 2, y: eyeLine - size.height * 0.42, width: size.width, height: size.height)
             place(FramingGuide(subject: face, suggested: spot))
         } else {
             place(FramingGuide(subject: box, suggested: chosen, face: face, eyeLine: eyeLine))
