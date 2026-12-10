@@ -232,7 +232,7 @@ struct GalleryScreen: View {
         }
         .buttonStyle(.plain)
         .overlay {
-            Text(current.map { $0.rule ?? "Photo" } ?? "Photos")
+            Text(current.map { $0.rule.map(Composition.title(forRule:)) ?? "Photo" } ?? "Photos")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)

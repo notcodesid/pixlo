@@ -90,7 +90,15 @@ enum Composition: String, CaseIterable {
         }
     }
 
-    // The rule's proper name, for VoiceOver and for the photo in the gallery.
+    // The plain name for a rule's proper name as saved with a photo, so the gallery uses the picker's
+    // words: Centered is Middle, Golden triangles is Corner. Photos from earlier builds saved the same
+    // names. A photo placed where leading lines meet is saved as "Vanishing point", which is Lines too.
+    static func title(forRule rule: String) -> String {
+        if rule == "Vanishing point" { return Composition.lines.title }
+        return allCases.first { $0 != .auto && $0.ruleName == rule }?.title ?? rule
+    }
+
+    // The rule's proper name, for VoiceOver and saved with the photo.
     var ruleName: String {
         switch self {
         case .auto, .thirds: "Rule of thirds"
