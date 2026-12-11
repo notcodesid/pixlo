@@ -76,6 +76,11 @@ final class CameraModel {
     private var aim: CGPoint?
     private var isTall = false
     private var isCutOff = false
+    // Whether the scene's lines or ring are placed instead of an object, changed only once five looks
+    // in a row disagree, so the guide doesn't swap between the two when the object's outline wobbles.
+    // Nil until an object is seen, when the first look decides.
+    private var sceneLeads: Bool?
+    private var sceneLeadVotes = 0
 
     func start() async {
         do {
@@ -173,15 +178,19 @@ final class CameraModel {
             restart()
             turns = seen.turns
         }
-        var sceneLeads = false
         if let subject = seen.subject, subject.people == 0 {
+            var leads = false
             if let meetingPoint = seen.scene.meetingPoint {
-                sceneLeads = !subject.box.contains(meetingPoint)
+                leads = !subject.box.contains(meetingPoint)
             } else if let ring = seen.scene.ring {
-                sceneLeads = square(around: ring).contains(CGPoint(x: subject.box.midX, y: subject.box.midY))
+                leads = square(around: ring).contains(CGPoint(x: subject.box.midX, y: subject.box.midY))
             }
+            sceneLeadVotes = leads == (sceneLeads ?? leads) ? 0 : sceneLeadVotes + 1
+            if sceneLeads == nil || sceneLeadVotes >= 5 { (sceneLeads, sceneLeadVotes) = (leads, 0) }
+        } else {
+            (sceneLeads, sceneLeadVotes) = (nil, 0)
         }
-        if let subject = seen.subject, !sceneLeads {
+        if let subject = seen.subject, sceneLeads != true {
             show(subject, in: seen.scene)
         } else if !show(seen.scene) {
             missed()
@@ -329,6 +338,7 @@ final class CameraModel {
         smoothedSubject = nil
         (area, aim) = (nil, nil)
         (isTall, isCutOff) = (false, false)
+        (sceneLeads, sceneLeadVotes) = (nil, 0)
         updateLines()
         isCentered = false
         isSized = false
