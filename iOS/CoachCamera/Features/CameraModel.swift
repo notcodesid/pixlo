@@ -70,6 +70,12 @@ final class CameraModel {
     // The composition when the shutter was pressed, which the guide may have moved on from by the
     // time the photo is saved.
     private var pendingRule: String?
+    // Whether the shot was lined up when the shutter was pressed, which counts toward asking for a rating.
+    private var pendingWasAligned = false
+    let reviewPrompt = ReviewPromptPolicy()
+    /// Goes up by one each time a lined-up photo is saved and it's time to ask for a rating; the screen
+    /// decides whether the moment is right.
+    private(set) var reviewMoments = 0
     private let photos = PhotoService()
     private let level = LevelMonitor()
     private var isCentered = false
@@ -389,8 +395,14 @@ final class CameraModel {
         do {
             // Saved exactly as the camera delivered it: no crop and no second compression.
             pendingRule = style
+            pendingWasAligned = isAligned
             pendingPhoto = try await camera.capture()
             try await savePendingPhoto()
+            // A retried save follows an error, so only a photo saved first time counts.
+            if pendingWasAligned {
+                reviewPrompt.recordLinedUpSave()
+                if reviewPrompt.isDue { reviewMoments += 1 }
+            }
         } catch { report(error) }
     }
 
