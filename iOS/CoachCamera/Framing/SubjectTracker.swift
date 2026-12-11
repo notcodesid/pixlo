@@ -14,6 +14,7 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     private var tilt: Double?
     private var turns = 0
     private var facing: Subject.Facing?
+    private var pick = ObjectPick()
     private var isSymmetrical = false
     private var horizon = Steady<CGFloat>(), meetingPoint = Steady<CGPoint>(), axis = Steady<CGFloat>()
     private var mirrorLine = Steady<CGFloat>(), ring = Steady<SceneLayout.Ring>(), opening = Steady<CGRect>()
@@ -41,6 +42,7 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         if turns != hold {
             (horizon, meetingPoint, axis) = (Steady(), Steady(), Steady())
             (mirrorLine, ring, opening) = (Steady(), Steady(), Steady())
+            pick = ObjectPick()
         }
         // A scene reading has to hold still over a few frames before it moves the guide.
         sighting.scene.horizon = horizon.update(sighting.scene.horizon, within: 0.06) { abs($0 - $1) }
@@ -102,9 +104,12 @@ final class SubjectTracker: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
         let found = (faces.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }
         guard let nearest = found.first else {
             facing = nil
-            // The salient object nearest the middle of the screen, which is usually what the phone is pointed at.
-            return objects.min(by: { Self.rank($0) < Self.rank($1) }).map { Subject(box: Self.upright($0)) }
+            // The salient object nearest the middle of the screen, which is usually what the phone is pointed at,
+            // kept once chosen so the guide doesn't hop between two that take turns looking nearest.
+            let best = objects.min(by: { Self.rank($0) < Self.rank($1) })
+            return pick.update(objects, best: best).map { Subject(box: Self.upright($0)) }
         }
+        pick = ObjectPick()
         // The photo is of the nearest person and anyone about as near: a face at least 60% as tall.
         // Smaller faces belong to people in the background.
         let group = found.filter { $0.boundingBox.height >= nearest.boundingBox.height * 0.6 }
@@ -198,5 +203,61 @@ struct Steady<Value> {
         last = value
         if hits >= 3 { shown = value }
         return shown
+    }
+}
+
+// Keeps following the same standout object while it's still in view. Vision's outlines shift a little
+// every frame, so two objects near the middle take turns looking like the better pick; switching on
+// each one would hop the guide back and forth. Another object takes over only once it has been the
+// better pick for about a second running, or once the followed one has been gone for a few frames.
+struct ObjectPick {
+    private var held: CGRect?
+    private var rival: CGRect?
+    private var rivalFrames = 0
+    private var missedFrames = 0
+
+    // Boxes that overlap this much are taken for the same object seen again.
+    static let same: CGFloat = 0.3
+    // About a second of looks, at ten a second.
+    static let takeover = 10
+
+    mutating func update(_ objects: [CGRect], best: CGRect?) -> CGRect? {
+        guard let best else { return miss(best: nil) }
+        guard let current = held else { return choose(best) }
+        // The followed object this frame: whichever box overlaps where it was the most.
+        guard let again = objects.max(by: { Self.overlap($0, current) < Self.overlap($1, current) }),
+              Self.overlap(again, current) >= Self.same else { return miss(best: best) }
+        missedFrames = 0
+        held = again
+        if Self.overlap(best, again) >= Self.same {
+            (rival, rivalFrames) = (nil, 0)
+            return again
+        }
+        if let rival, Self.overlap(best, rival) >= Self.same { rivalFrames += 1 } else { rivalFrames = 1 }
+        rival = best
+        return rivalFrames >= Self.takeover ? choose(best) : again
+    }
+
+    // The followed object went unseen: it's kept for three looks, then the best one now is followed.
+    private mutating func miss(best: CGRect?) -> CGRect? {
+        missedFrames += 1
+        guard missedFrames > 3 else { return held }
+        if let best { return choose(best) }
+        self = ObjectPick()
+        return nil
+    }
+
+    private mutating func choose(_ box: CGRect) -> CGRect {
+        self = ObjectPick()
+        held = box
+        return box
+    }
+
+    // How much two boxes overlap, as a share of the area they cover together.
+    static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let shared = a.intersection(b)
+        guard !shared.isNull else { return 0 }
+        let both = a.width * a.height + b.width * b.height - shared.width * shared.height
+        return both > 0 ? shared.width * shared.height / both : 0
     }
 }

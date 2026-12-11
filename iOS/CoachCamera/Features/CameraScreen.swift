@@ -118,6 +118,7 @@ struct CameraScreen: View {
         ZStack {
             viewfinder
             Color.white.opacity(flashes ? 0.85 : 0).allowsHitTesting(false)
+            SceneTip(model: model).allowsHitTesting(false)
             VStack(spacing: 0) {
                 LevelOverlay(model: model).frame(height: 44).padding(.top, 8)
                 Spacer(minLength: 0)
@@ -463,53 +464,102 @@ private struct SlideArrows: Shape {
     }
 }
 
-// The compositions, in the room the smaller card leaves: a small frame with each one's lines, its
-// name, and the rule it follows. Choosing one keeps them open, so they can be tried in turn.
+// The compositions, in the room the smaller card leaves: a row that scrolls sideways, each a small
+// frame with its lines and its plain name, and under the row one plain line on what the chosen one
+// does. VoiceOver also says the rule's proper name. Choosing one keeps them open, so they can be
+// tried in turn.
 private struct CompositionPicker: View {
     let model: CameraModel
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                ForEach(Composition.allCases, id: \.self) { composition in
-                    let isOn = composition == model.composition
-                    Button { model.composition = composition } label: {
-                        VStack(spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.16))
-                                CompositionShape(composition: composition)
-                                    .stroke(.white.opacity(isOn ? 0.95 : 0.6), lineWidth: 1.2)
-                                    .padding(2)
-                            }
-                            .frame(width: 50, height: 70)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(isOn ? Color.pixloBlue : .white.opacity(0.15), lineWidth: 2)
-                            }
-                            Text(composition.title)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isOn ? .white : .white.opacity(0.55))
-                                .lineLimit(1)
-                                .fixedSize()
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Composition.allCases, id: \.self) { composition in
+                            tile(composition).id(composition)
                         }
-                        .frame(width: 50)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(composition.title)
-                    .accessibilityValue(composition == .auto ? "Centered or thirds" : composition.ruleName)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                    .padding(.horizontal, 20)
                 }
+                // The row runs to the screen's edges, past the margin the card keeps.
+                .padding(.horizontal, -10)
+                // Opens on the chosen one, wherever it is in the row.
+                .onAppear { scroller.scrollTo(model.composition, anchor: .center) }
             }
-            Text(model.composition == .auto ? "Auto · centered or thirds" : model.composition.ruleName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .accessibilityHidden(true)
+            ZStack {
+                Text(model.composition.summary)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .id(model.composition)
+                    .transition(.opacity)
+            }
+            .padding(.horizontal, 20)
+            .animation(.easeOut(duration: 0.2), value: model.composition)
+            .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compositionPicker")
+    }
+
+    private func tile(_ composition: Composition) -> some View {
+        let isOn = composition == model.composition
+        return Button { model.composition = composition } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.16))
+                    CompositionShape(composition: composition)
+                        .stroke(.white.opacity(isOn ? 0.95 : 0.6), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                        .padding(2)
+                }
+                .frame(width: 50, height: 70)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(isOn ? Color.pixloBlue : .white.opacity(0.15), lineWidth: 2)
+                }
+                Text(composition.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isOn ? .white : .white.opacity(0.55))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .frame(width: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(composition.title)
+        .accessibilityValue("\(composition.ruleName). \(composition.summary)")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+// What to point the phone at, in the middle of the card, while the chosen composition is about
+// something the scene doesn't have. Reads the model itself so its frequent updates redraw only this.
+private struct SceneTip: View {
+    let model: CameraModel
+
+    var body: some View {
+        let tip = model.ready && !model.isInterrupted ? model.tip : nil
+        ZStack {
+            if let tip {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").font(.system(size: 17, weight: .semibold))
+                    Text(tip).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .background(.black.opacity(0.62), in: Capsule())
+                .padding(.horizontal, 30)
+                .transition(.opacity)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(tip)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: tip)
     }
 }
 
@@ -528,6 +578,20 @@ private struct CompositionShape: Shape {
             }
             return path
         }
+        // A point on a 30 by 51.9 portrait frame, the shape the drawings were made on.
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + rect.width * x / 30, y: rect.minY + rect.height * y / 51.9)
+        }
+        func lines(_ points: [[CGPoint]]) -> Path {
+            var path = Path()
+            for run in points { path.addLines(run) }
+            return path
+        }
+        // A circle as wide as this share of the frame's width, round whatever the frame's shape.
+        func circle(_ x: CGFloat, _ y: CGFloat, radius: CGFloat) -> Path {
+            let r = rect.width * radius / 30, middle = at(x, y)
+            return Path(ellipseIn: CGRect(x: middle.x - r, y: middle.y - r, width: r * 2, height: r * 2))
+        }
         switch composition {
         case .auto, .thirds: return grid(1.0 / 3)
         case .golden: return grid(0.382)
@@ -541,6 +605,38 @@ private struct CompositionShape: Shape {
             path.move(to: CGPoint(x: rect.midX, y: rect.midY - arm))
             path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + arm))
             return path
+        case .close:
+            // Corners at the frame's edges: the subject fills it.
+            return lines([[at(3, 9), at(3, 3), at(9, 3)], [at(21, 3), at(27, 3), at(27, 9)],
+                          [at(27, 42.9), at(27, 48.9), at(21, 48.9)], [at(9, 48.9), at(3, 48.9), at(3, 42.9)]])
+        case .space:
+            // A small subject on a third, with space all around.
+            return Path(CGRect(origin: at(19, 31), size: CGSize(width: rect.width * 5 / 30, height: rect.height * 9 / 51.9)))
+        case .facing:
+            // The subject on a third, and the room in front of them.
+            return lines([[at(20, 17.3), at(20, 34.6)], [at(15.5, 25.95), at(5, 25.95)],
+                          [at(8.5, 22.45), at(5, 25.95), at(8.5, 29.45)]])
+        case .lines:
+            // Lines running together into the distance.
+            return lines([[at(0, 51.9), at(15, 20), at(30, 51.9)], [at(9, 51.9), at(15, 20)], [at(21, 51.9), at(15, 20)]])
+        case .frame:
+            // An opening inside the frame.
+            return Path(CGRect(origin: at(7, 12), size: CGSize(width: rect.width * 16 / 30, height: rect.height * 26 / 51.9)))
+        case .mirror:
+            // A line down the middle, and the same shape either side of it.
+            return lines([[at(15, 0), at(15, 51.9)], [at(10, 18), at(5, 26), at(10, 34)], [at(20, 18), at(25, 26), at(20, 34)]])
+        case .water:
+            // A waterline with hills above it and their reflection below.
+            return lines([[at(0, 26), at(30, 26)], [at(6, 26), at(11, 17), at(16, 26), at(20, 20), at(24, 26)],
+                          [at(6, 26), at(11, 35), at(16, 26), at(20, 32), at(24, 26)]])
+        case .sky:
+            // A low horizon under a big sky, with the sun.
+            var path = lines([[at(0, 34.6), at(30, 34.6)]])
+            path.addPath(circle(22, 13, radius: 3))
+            return path
+        case .circle:
+            // A round shape in the middle.
+            return circle(15, 26, radius: 10)
         }
     }
 }

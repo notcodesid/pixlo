@@ -39,25 +39,66 @@ struct Sighting: Sendable, Equatable {
     var turns = 0
 }
 
-// Which composition the guide aims for. Each one but Center puts the subject off-center, at a
-// different distance from the middle, and comes with its own lines on the viewfinder. Auto offers
-// centered and rule of thirds and takes whichever the subject is already nearest, so the next move is
-// always the shortest one.
+// Which composition the guide aims for. Most place the subject: off-center at a different distance
+// from the middle for each, in the middle, filling the frame, or small with space around it. The rest
+// place one thing of the scene's own, like the horizon or where leading lines meet, and need the scene
+// to have it. Each comes with its own lines on the viewfinder. Auto offers centered and rule of thirds
+// and takes whichever the subject is already nearest, so the next move is always the shortest one.
+// The raw values are saved, so the first six keep their old names.
 enum Composition: String, CaseIterable {
-    case auto, thirds, golden, spiral, triangles, center
+    case auto, thirds, golden, spiral, triangles, center, close, space, facing, lines, frame, mirror, water, sky, circle
 
+    // A plain name for the picker, for someone who doesn't know the rules by name.
     var title: String {
         switch self {
         case .auto: "Auto"
-        case .thirds: "Thirds"
-        case .golden: "Golden"
-        case .spiral: "Spiral"
-        case .triangles: "Diagonal"
-        case .center: "Center"
+        case .thirds: "Side"
+        case .golden: "Off-center"
+        case .spiral: "Curve"
+        case .triangles: "Corner"
+        case .center: "Middle"
+        case .close: "Close"
+        case .space: "Space"
+        case .facing: "Facing"
+        case .lines: "Lines"
+        case .frame: "Frame"
+        case .mirror: "Mirror"
+        case .water: "Water"
+        case .sky: "Sky"
+        case .circle: "Circle"
         }
     }
 
-    // The rule its lines stand for, named on the viewfinder while the guide follows it.
+    // One plain line under the picker: what to do, and what it does for the photo.
+    var summary: String {
+        switch self {
+        case .auto: "Pixlo picks for you."
+        case .thirds: "Put it to one side. Looks natural."
+        case .golden: "Put it a bit off the middle. Looks calm."
+        case .spiral: "Your eye curls into it. Good for big views."
+        case .triangles: "Lines run corner to corner. Feels lively."
+        case .center: "Put it right in the middle. Good for faces."
+        case .close: "Get close so it fills the photo."
+        case .space: "Keep it small, with lots of empty space."
+        case .facing: "Leave space in front of them."
+        case .lines: "Lines lead into the photo. Adds depth."
+        case .frame: "Shoot through a door or window."
+        case .mirror: "Both sides match. Looks neat."
+        case .water: "Show it and its reflection."
+        case .sky: "Keep the horizon high or low."
+        case .circle: "Put the round shape in the middle."
+        }
+    }
+
+    // The plain name for a rule's proper name as saved with a photo, so the gallery uses the picker's
+    // words: Centered is Middle, Golden triangles is Corner. Photos from earlier builds saved the same
+    // names. A photo placed where leading lines meet is saved as "Vanishing point", which is Lines too.
+    static func title(forRule rule: String) -> String {
+        if rule == "Vanishing point" { return Composition.lines.title }
+        return allCases.first { $0 != .auto && $0.ruleName == rule }?.title ?? rule
+    }
+
+    // The rule's proper name, for VoiceOver and saved with the photo.
     var ruleName: String {
         switch self {
         case .auto, .thirds: "Rule of thirds"
@@ -65,7 +106,52 @@ enum Composition: String, CaseIterable {
         case .spiral: "Golden spiral"
         case .triangles: "Golden triangles"
         case .center: "Centered"
+        case .close: "Fill the frame"
+        case .space: "Negative space"
+        case .facing: "Lead room"
+        case .lines: "Leading lines"
+        case .frame: "Frame within a frame"
+        case .mirror: "Symmetry"
+        case .water: "Reflection"
+        case .sky: "Horizon"
+        case .circle: "Circular"
         }
+    }
+
+    // For a composition about one thing of the scene's own, what to point the phone at while the scene
+    // doesn't have it. Nil for the ones that place a subject.
+    var tip: String? {
+        switch self {
+        case .lines: "Point at a road, rails or a path"
+        case .frame: "Point through a door, window or arch"
+        case .mirror: "Point at something that matches on both sides"
+        case .water: "Point at water with a reflection"
+        case .sky: "Point at the sea, a field or a skyline"
+        case .circle: "Point at something round, like a wheel"
+        default: nil
+        }
+    }
+
+    // Whether it places one thing of the scene's own rather than a subject.
+    var isAboutScene: Bool { tip != nil }
+
+    // Whether the subject's size is the point of it, so the subject is always what's placed.
+    var isAboutSize: Bool { self == .close || self == .space }
+
+    // The scene with only what this composition places, or nil when the scene doesn't have it. The
+    // compositions that place a subject take the whole scene, for when there's no subject.
+    func keeping(_ scene: SceneLayout) -> SceneLayout? {
+        var kept = SceneLayout()
+        switch self {
+        case .lines: kept.meetingPoint = scene.meetingPoint
+        case .frame: kept.opening = scene.opening
+        case .mirror: kept.axis = scene.axis
+        case .water: kept.mirrorLine = scene.mirrorLine
+        case .sky: kept.horizon = scene.horizon
+        case .circle: kept.ring = scene.ring
+        default: return scene
+        }
+        return kept == SceneLayout() ? nil : kept
     }
 
     var next: Composition {
@@ -75,35 +161,48 @@ enum Composition: String, CaseIterable {
 
     // Centered, filling most of the frame without touching its edges.
     static let centered = CGRect(x: 0.14, y: 0.19, width: 0.72, height: 0.62)
+    // Close: centered and filling nearly all of the frame.
+    static let filled = CGRect(x: 0.04, y: 0.04, width: 0.92, height: 0.92)
 
-    // How far from the frame's edges the subject's middle goes, as a share of the frame; nil for Center.
-    // Thirds uses the third lines. Golden uses the golden ratio's lines, a little nearer the middle.
-    // Spiral uses the eye of a golden spiral fitted to the frame, nearer the corner. Diagonal uses the
-    // points where lines from two corners meet the frame's diagonal at right angles (golden triangles),
-    // which depend on the frame's shape. aspect is the frame's width over its height.
+    // How far from the frame's edges the subject's middle goes, as a share of the frame; nil for the
+    // middle. Thirds uses the third lines. Golden uses the golden ratio's lines, a little nearer the
+    // middle. Spiral uses the eye of a golden spiral fitted to the frame, nearer the corner. Diagonal
+    // uses the points where lines from two corners meet the frame's diagonal at right angles (golden
+    // triangles), which depend on the frame's shape. aspect is the frame's width over its height.
+    // Close fills the frame, but a horizon behind it still goes on a third. Of the scene's own things,
+    // leading lines, a reflection's waterline and the horizon go on a third; an axis, an opening and a
+    // ring go in the middle.
     private func inset(aspect: CGFloat) -> CGFloat? {
         switch self {
-        case .auto, .thirds: return 1.0 / 3
+        case .auto, .thirds, .close, .space, .facing, .lines, .water, .sky: return 1.0 / 3
         case .golden: return 0.382
         case .spiral: return 0.2764
         case .triangles: return aspect * aspect / (aspect * aspect + 1)
-        case .center: return nil
+        case .center, .frame, .mirror, .circle: return nil
         }
     }
 
     // The areas a subject may sit in, normalized to the visible frame. A tall subject, like a standing
     // person, goes on the left or right line at full height, and a compact one on any of the four
-    // points where the lines cross, smaller, with the scene around it.
+    // points where the lines cross, smaller, with the scene around it. Space puts either on a crossing
+    // point, small; someone standing on a lower one, under open space. Close has one area, filling the frame.
     // A person turned to one side gets lead room: only the places on the side they face away from, so
     // the space is in front of them. Auto then leaves the middle too. Auto keeps to the middle for
     // what belongs there: a group of people, or a scene that mirrors left to right.
     private func areas(isTall: Bool, aspect: CGFloat, facing: Subject.Facing?, belongsInMiddle: Bool) -> [CGRect] {
+        if self == .close { return [Self.filled] }
         guard let inset = inset(aspect: aspect), !(self == .auto && belongsInMiddle) else { return [Self.centered] }
         let lines = [inset, 1 - inset]
-        let columns = lines.map { CGRect(x: $0 - 0.25, y: 0.19, width: 0.5, height: 0.62) }
-        let points = isTall ? [] : lines.flatMap { y in lines.map { x in CGRect(x: x - 0.22, y: y - 0.165, width: 0.44, height: 0.33) } }
-        guard let facing else { return (self == .auto ? [Self.centered] : []) + columns + points }
-        return (columns + points).filter { facing == .right ? $0.midX < 0.5 : $0.midX > 0.5 }
+        let places: [CGRect]
+        if self == .space {
+            places = (isTall ? [lines[1]] : lines).flatMap { y in lines.map { x in CGRect(x: x - 0.08, y: y - 0.1, width: 0.16, height: 0.2) } }
+        } else {
+            let columns = lines.map { CGRect(x: $0 - 0.25, y: 0.19, width: 0.5, height: 0.62) }
+            let points = isTall ? [] : lines.flatMap { y in lines.map { x in CGRect(x: x - 0.22, y: y - 0.165, width: 0.44, height: 0.33) } }
+            places = columns + points
+        }
+        guard let facing else { return (self == .auto ? [Self.centered] : []) + places }
+        return places.filter { facing == .right ? $0.midX < 0.5 : $0.midX > 0.5 }
     }
 
     // How far down the frame a person's eyes go in a close portrait: the composition's upper line.
