@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 
 // The camera: the picture in a rounded card from just under the notch to the bottom row, with the
@@ -10,7 +11,10 @@ struct CameraScreen: View {
     @Environment(Subscriptions.self) private var subscriptions
     @Environment(FreePhotos.self) private var freePhotos
     @Environment(GalleryStore.self) private var gallery
+    @Environment(\.requestReview) private var requestReview
     @State private var showsPaywall = false
+    // Once the paywall has shown, this launch doesn't ask for a rating.
+    @State private var hasShownPaywall = false
     // Until the corners first turn green (or a photo is taken), a note on the card says how.
     @AppStorage("hasLinedUpOnce") private var hasLinedUpOnce = false
     @State private var model = CameraModel()
@@ -90,6 +94,15 @@ struct CameraScreen: View {
             }
         }
         .fullScreenCover(isPresented: $showsPaywall) { PaywallScreen() }
+        .onChange(of: showsPaywall) { _, shows in if shows { hasShownPaywall = true } }
+        .task(id: model.reviewMoments) {
+            guard model.reviewMoments > 0, model.reviewPrompt.isDue else { return }
+            // Let the photo land in the thumbnail first, and give the 10th free photo's paywall its turn.
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, isCalm, model.reviewPrompt.isDue else { return }
+            requestReview()
+            model.reviewPrompt.recordAsked()
+        }
         .sensoryFeedback(.selection, trigger: showsCompositions)
         .sensoryFeedback(.selection, trigger: model.composition)
         .sensoryFeedback(.impact(weight: .light), trigger: model.lens.isFront)
@@ -252,6 +265,13 @@ struct CameraScreen: View {
 
     // Whether the free plan's 10-photo limit applies: purchases work in this build and there's no Pro.
     private var isLimited: Bool { subscriptions.isAvailable && !subscriptions.isPro }
+
+    // Nothing else going on: no paywall now or earlier this launch, no error, no photo being taken or
+    // waiting to be saved, and the app in front.
+    private var isCalm: Bool {
+        scenePhase == .active && !showsPaywall && !hasShownPaywall && !(isLimited && freePhotos.isUsedUp)
+            && model.error == nil && model.pendingPhoto == nil && model.activity == .idle && !showsCompositions
+    }
 
     private var canCapture: Bool {
         model.ready && !model.isInterrupted && !model.isSwitching && model.activity == .idle && model.pendingPhoto == nil
