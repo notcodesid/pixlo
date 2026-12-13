@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Pixlo doesn't work the way it should
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Say what you did and what Pixlo did. A screenshot or screen recording helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open the camera
+        2. Choose the "Side" composition
+        3. Point at ...
+    validations:
+      required: false
+  - type: input
+    id: device
+    attributes:
+      label: iPhone model
+      placeholder: iPhone 15 Pro
+    validations:
+      required: true
+  - type: input
+    id: ios
+    attributes:
+      label: iOS version
+      placeholder: "18.5"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pixlo version and build
+      description: Shown in TestFlight or the App Store. If you built it yourself, give the commit.
+      placeholder: 1.0 (13)
+    validations:
+      required: false
