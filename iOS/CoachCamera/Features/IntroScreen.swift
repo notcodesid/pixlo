@@ -366,7 +366,7 @@ private struct CameraCard: View {
     // The photo, panned so the man walks into the spot, with the orange box on him.
     private var photo: some View {
         ZStack(alignment: .topLeading) {
-            // W02 from the welcome photos, at full size.
+            // The photo of the walking man, at full size.
             Image("Intro/Card")
                 .resizable()
                 .scaledToFill()
