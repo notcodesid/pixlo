@@ -1,0 +1,24 @@
+name: Idea or feature request
+description: Suggest something Pixlo could do, or do better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the photo you wanted to take, or what got in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Say how you'd like it to work. Sketches and example photos are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+    validations:
+      required: false

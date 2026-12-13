@@ -5,3 +5,18 @@ xcuserdata/
 *.xcuserstate
 .env
 .env.*
+
+# Xcode and Swift packages
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+.swiftpm/
+.build/
+
+# Signing material and keys: never commit these
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.keystore
